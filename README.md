@@ -238,16 +238,42 @@ report's severity column.
 
 Documented rather than hidden — each rule's reference page carries its own.
 
-**Scanning sends data off your machine.** The parsed dependency tree — including
-the names and versions of private, scoped packages — goes to `api.osv.dev`, and
-each direct dependency is looked up on `registry.npmjs.org` or `pypi.org`. Pass
-`--offline` to the dependency scanner to suppress all of it; the checks that
-cannot run then appear in `skipped[]` rather than silently passing.
+**Scanning sends data off your machine.** The parsed dependency tree goes to
+`api.osv.dev`, and each direct dependency is looked up on a registry. Pass
+`--offline` to suppress all of it; the checks that cannot run then appear in
+`skipped[]` rather than silently passing.
 
-- **`PKG_UNKNOWN` is noisy for private registries.** npm returns 404 for
-  `@company/*` when unauthenticated, so a clean tree can produce a finding per
-  internal package. Scoped names are reported at MED confidence for this reason;
-  bare names stay HIGH.
+**Private registries (Artifactory, Nexus, CodeArtifact).** Registry lookups go
+where npm and pip would send them, read from *your* config:
+
+| Setting | Read from |
+|---|---|
+| npm default registry | `npm_config_registry`, else `registry=` in `~/.npmrc` |
+| npm per-scope registry | `@acme:registry=` in `~/.npmrc` |
+| npm auth | `//host/path/:_authToken=` or `:_auth=` in `~/.npmrc` (`${VAR}` expanded) |
+| PyPI index | `PIP_INDEX_URL` / `UV_DEFAULT_INDEX`, else `[global] index-url` in pip.conf |
+
+- **Private packages never reach a public service.** Any scope mapped to a
+  non-public registry, plus any `--private-scope @acme`, is withheld from OSV
+  (public advisory data has nothing on it) and is never looked up on
+  registry.npmjs.org. Both appear in `skipped[]`.
+- **The scanned project's `.npmrc` is not used.** aisec scans untrusted code; a
+  hostile `.npmrc` could send every lookup to a server that collects your package
+  names and answers "clean". It is reported, not followed — including when `npx`
+  re-exports it as `npm_config_registry`.
+- Tokens go only to the host they are keyed to (npm's longest-prefix rule), and a
+  redirect on an authenticated request is refused, not followed.
+- Through a private registry, `PKG_LOWDL` does not run (download counts exist only
+  on the public npm API; asking would leak the name), and a private PyPI index's
+  404 is reported as unchecked — some indexes do not serve the JSON API.
+  `username`/`_password` auth is not supported yet; it fails as an unchecked lookup.
+- Vulnerability data still comes from `api.osv.dev` for public packages. An
+  offline OSV mirror is planned.
+
+- **`PKG_UNKNOWN` is noisy for private registries you have not configured.** The
+  public registry returns 404 for `@company/*`, so a clean tree can produce a
+  finding per internal package. Configure the scope (above) to fix it; otherwise
+  scoped names are reported at MED confidence and bare names stay HIGH.
 - **Registry metadata rules are npm-first.** `PKG_LOWDL` and `INSTALL_SCRIPTS`
   are npm-only and never fire for PyPI. Python direct dependencies are collected
   from `pyproject.toml` `[project].dependencies` and `requirements.txt` only —

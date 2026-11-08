@@ -7,6 +7,8 @@
 
 // Registry calls run inside an interactive /aisec-review, and Task 7 makes them serially.
 // A degraded network must not stall the scan indefinitely.
+import { npmRegistryFor, authFor, PUBLIC_NPM, PUBLIC_PYPI } from './regconfig.mjs';
+
 const TIMEOUT_MS = 10_000;
 const timeout = () => ({ signal: AbortSignal.timeout(TIMEOUT_MS) });
 
@@ -87,30 +89,51 @@ export function normalizePyPIMeta(name, doc) {
   };
 }
 
-export async function lookupPackage(name, ecosystem) {
+// With a credential attached, a redirect is refused rather than followed: the
+// token is for this host only, and a 3xx elsewhere would be the place it leaks.
+function get(url, cfg) {
+  const a = authFor(cfg, url);
+  return fetch(url, a ? { ...timeout(), headers: { Authorization: a }, redirect: 'error' } : timeout());
+}
+
+// `cfg` (from regconfig.mjs) picks the registry; null means the public ones.
+// `registry` on the result names the host that answered, for messages.
+export async function lookupPackage(name, ecosystem, cfg = null) {
   // Defense-in-depth: callers validate too, but no invalid name may ever reach a fetch URL.
   if (!validatePkgName(name, ecosystem)) return { ...empty(name, ecosystem), lookupError: true };
+  const base = ecosystem === 'npm' ? npmRegistryFor(cfg, name) : (cfg?.pypi ?? PUBLIC_PYPI);
+  const registry = new URL(base).host;
   try {
     let meta;
     if (ecosystem === 'npm') {
-      const res = await fetch(`https://registry.npmjs.org/${name}`, timeout());
-      if (res.status === 404) return { ...empty(name, ecosystem) };
+      // `@scope%2fname` is what the npm client sends; private registries require it.
+      const res = await get(`${base}${name.replace('/', '%2f')}`, cfg);
+      if (res.status === 404) return { ...empty(name, ecosystem), registry };
       if (!res.ok) throw new Error('npm registry failed');
       const doc = await res.json();
+      // Download counts exist only on the public npm API. A package served from a
+      // private registry is not asked about there — that would leak its name.
       let dl = null;
-      try {
-        const d = await fetch(`https://api.npmjs.org/downloads/point/last-week/${name}`, timeout());
-        if (d.ok) dl = (await d.json()).downloads ?? null;
-      } catch { /* downloads are best-effort */ }
+      if (base === PUBLIC_NPM) {
+        try {
+          const d = await fetch(`https://api.npmjs.org/downloads/point/last-week/${name}`, timeout());
+          if (d.ok) dl = (await d.json()).downloads ?? null;
+        } catch { /* downloads are best-effort */ }
+      }
       meta = normalizeNpmMeta(name, doc, dl);
     } else {
-      const res = await fetch(`https://pypi.org/pypi/${name}/json`, timeout());
-      if (res.status === 404) return { ...empty(name, ecosystem) };
+      const res = await get(`${base}pypi/${name}/json`, cfg);
+      if (res.status === 404) {
+        // A private index may not serve PyPI's JSON API at all, so its 404 does not
+        // prove the package is missing. Only pypi.org's 404 is a real "not found".
+        return base === PUBLIC_PYPI ? { ...empty(name, ecosystem), registry }
+          : { ...empty(name, ecosystem), registry, lookupError: true, why: `${registry} returned 404 for the JSON API (unsupported by some private indexes)` };
+      }
       if (!res.ok) throw new Error('pypi failed');
       meta = normalizePyPIMeta(name, await res.json());
     }
-    return meta;
+    return { ...meta, registry };
   } catch {
-    return { ...empty(name, ecosystem), lookupError: true };
+    return { ...empty(name, ecosystem), registry, lookupError: true };
   }
 }

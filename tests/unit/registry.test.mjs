@@ -73,7 +73,7 @@ describe('lookupPackage', () => {
     vi.stubGlobal('fetch', spy);
     await lookupPackage('@scope/pkg', 'npm');
     expect(spy.mock.calls.map(c => c[0])).toEqual([
-      'https://registry.npmjs.org/@scope/pkg',
+      'https://registry.npmjs.org/@scope%2fpkg', // the npm client's own encoding; private registries require it
       'https://api.npmjs.org/downloads/point/last-week/@scope/pkg',
     ]);
   });

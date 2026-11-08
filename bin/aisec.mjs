@@ -21,6 +21,10 @@ const USAGE = `aisec ${pkg.version} — security scanning for MCP servers and ag
 Options
   --format text|json|sarif   output format (default: text)
   --offline                  no network: skip OSV and registry lookups
+  --private-scope <@scope>   never send this npm scope's package names to a
+                             public service (repeatable or comma-separated);
+                             scopes mapped to a private registry in ~/.npmrc
+                             are private automatically
   --fail-on high|med|low|none  exit 1 at or above this severity (default: high)
   --fail-on-skipped          exit 1 if any check could not run
   --baseline <file>          suppress findings recorded in this file
@@ -36,7 +40,7 @@ those. A skipped check is never a passed check.`;
 
 function parseArgs(argv) {
   const o = {
-    command: null, path: '.', format: 'text', offline: false,
+    command: null, path: '.', format: 'text', offline: false, privateScopes: [],
     failOn: 'high', failOnSkipped: false, baseline: null, writeBaseline: null, out: null,
   };
   const rest = [];
@@ -49,6 +53,7 @@ function parseArgs(argv) {
     };
     if (a === '--format') o.format = need('--format');
     else if (a === '--offline') o.offline = true;
+    else if (a === '--private-scope') o.privateScopes.push(...need(a).split(',').map(s => s.trim()).filter(Boolean));
     else if (a === '--fail-on') o.failOn = need('--fail-on');
     else if (a === '--fail-on-skipped') o.failOnSkipped = true;
     else if (a === '--baseline') o.baseline = need('--baseline');
@@ -104,7 +109,7 @@ async function main() {
   try {
     const isInv = o.command === 'inventory';
     if (isInv && o.path !== '.') throw new Error('inventory takes no path — it scans this machine');
-    const report = isInv ? inventory() : await scanAll(o.path, { offline: o.offline });
+    const report = isInv ? inventory() : await scanAll(o.path, { offline: o.offline, privateScopes: o.privateScopes });
 
     if (o.writeBaseline) {
       writeFileSync(o.writeBaseline, JSON.stringify(buildBaseline(report), null, 2) + '\n');

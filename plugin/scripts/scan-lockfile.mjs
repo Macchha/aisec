@@ -6,6 +6,7 @@ import { finding, emptyReport, sortFindings } from './lib/findings.mjs';
 import { parseLockfile, UnsupportedLockfile, LOCKFILE_NAMES } from './lib/lockparse.mjs';
 import { queryBatch, fetchVulnDetail, depKey } from './lib/osv.mjs';
 import { lookupPackage } from './lib/registry.mjs';
+import { isPrivate, npmRegistryFor, PUBLIC_NPM, loadRegistryConfig } from './lib/regconfig.mjs';
 
 const DAY = 86_400_000;
 const MAX_DIRECT_LOOKUPS = 25;
@@ -22,8 +23,8 @@ const ADVISORY_DEADLINE_MS = 60_000;
 // npm-only fields, so every PyPI dependency lands here — and an npm dependency does too
 // whenever the registry withheld the data.
 const UNCHECKED_REASON = {
-  PKG_LOWDL: 'download counts are published by npm only, and the npm downloads API is ' +
-    'best-effort — no popularity signal was available',
+  PKG_LOWDL: 'download counts are published by the public npm API only — not for PyPI, not for ' +
+    'packages served by a private registry (asking would leak their names), and best-effort otherwise',
   INSTALL_SCRIPTS: 'install-time hooks are read from npm version manifests only — ' +
     'a PyPI sdist can still execute code at install time via setup.py',
 };
@@ -64,11 +65,13 @@ async function mapBounded(items, limit, deadline, fn) {
 
 export async function scanDependencies({
   lockfiles = [], directDeps = [], offline = false, lookup = lookupPackage,
-  scanned = [], skipped = [],
+  scanned = [], skipped = [], registry = null,
 } = {}) {
   const report = emptyReport();
   report.scanned.push(...scanned);
   report.skipped.push(...skipped);
+  report.skipped.push(...(registry?.notes ?? []));
+  const priv = (d) => d.ecosystem === 'npm' && isPrivate(registry, d.name);
   const add = (o) => report.findings.push(finding(o));
 
   // ---- 1. Parse lockfiles into a transitive dependency set.
@@ -124,7 +127,16 @@ export async function scanDependencies({
       report.skipped.push(`vulnerability lookup skipped for ${uniqueDeps.length} packages — offline mode`);
     } else {
       try {
-        const { map: vulnMap, unknown, errors } = await queryBatch(uniqueDeps);
+        // Private-scope packages are never sent to OSV: public advisory data has
+        // nothing on them, so the query would only leak internal package names.
+        const withheld = uniqueDeps.filter(priv);
+        if (withheld.length > 0) {
+          report.skipped.push(
+            `vulnerability lookup not sent for ${withheld.length} private package(s) ` +
+            `(${[...registry.privateScopes].join(', ')}) — public advisory data does not cover them: ` +
+            `${nameList(withheld.map(depKey))}`);
+        }
+        const { map: vulnMap, unknown, errors } = await queryBatch(uniqueDeps.filter(d => !priv(d)));
         // Deps OSV never answered for are not clean — they are unchecked, and say so.
         if (unknown.size > 0) {
           const why = errors.length ? ` (${[...new Set(errors)].join('; ')})` : '';
@@ -219,12 +231,19 @@ export async function scanDependencies({
         `direct dependencies — ${directDeps.length - targets.length} were not checked`);
     }
     for (const d of targets) {
+      // A private scope with nowhere private to ask stays on this machine.
+      if (priv(d) && npmRegistryFor(registry, d.name) === PUBLIC_NPM) {
+        report.skipped.push(`${d.name}: registry checks not run — private scope and no private registry configured ` +
+          '(set @scope:registry in ~/.npmrc)');
+        continue;
+      }
       let meta;
-      try { meta = await lookup(d.name, d.ecosystem); }
+      try { meta = await lookup(d.name, d.ecosystem, registry); }
       catch (err) { report.skipped.push(`${d.name}: registry lookup failed — ${err.message}`); continue; }
 
       if (meta.lookupError) {
-        report.skipped.push(`${d.name}: registry lookup failed — no metadata checks were applied`);
+        report.skipped.push(`${d.name}: registry lookup failed${meta.registry ? ` on ${meta.registry}` : ''}` +
+          `${meta.why ? ` (${meta.why})` : ''} — no metadata checks were applied`);
         continue;
       }
       const file = d.name;
@@ -234,7 +253,7 @@ export async function scanDependencies({
         // confidence, so a private-registry org is not buried in HIGH/HIGH findings.
         const scoped = typeof d.name === 'string' && d.name.startsWith('@');
         add({ id: 'PKG_UNKNOWN', severity: 'HIGH', confidence: scoped ? 'MED' : 'HIGH', file, line: null,
-          message: `${d.name} not found on ${d.ecosystem}`,
+          message: `${d.name} not found on ${meta.registry ?? d.ecosystem}`,
           hint: scoped
             ? 'Unresolvable scoped package — usually an internal package on a private registry, ' +
               'but a removed or malicious package looks identical. Confirm the scope is yours.'
@@ -490,7 +509,7 @@ async function main() {
     const lf = collectLockfiles(root);
     const dd = collectDirectDeps(root);
     const report = await scanDependencies({
-      lockfiles: lf.lockfiles, directDeps: dd.deps, offline,
+      lockfiles: lf.lockfiles, directDeps: dd.deps, offline, registry: loadRegistryConfig({ root }),
       scanned: dd.scanned, skipped: [...lf.skipped, ...dd.skipped],
     });
     console.log(JSON.stringify(report, null, 2));

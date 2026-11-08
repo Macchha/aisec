@@ -5,6 +5,7 @@ import { emptyReport, sortFindings } from './lib/findings.mjs';
 import { scanConfig, discoverConfigs, CONFIG_NAMES } from './scan-config.mjs';
 import { scanUnicode } from './scan-unicode.mjs';
 import { scanDependencies, collectLockfiles, collectDirectDeps } from './scan-lockfile.mjs';
+import { loadRegistryConfig } from './lib/regconfig.mjs';
 
 /**
  * Rules that only a model can apply.
@@ -36,7 +37,7 @@ const MODEL_SKIP =
  * Each scanner reports its own gaps in `skipped[]`; this only concatenates and sorts.
  * Nothing here decides a check passed — that stays with the scanner that ran it.
  */
-export async function scanAll(root, { offline = false } = {}) {
+export async function scanAll(root, { offline = false, privateScopes = [], registry = null } = {}) {
   let stat;
   try { stat = statSync(root); }
   catch (err) { throw new Error(`target does not exist: ${root} (${err.code ?? err.message})`); }
@@ -72,6 +73,7 @@ export async function scanAll(root, { offline = false } = {}) {
       lockfiles: locks.lockfiles,
       directDeps: direct.deps,
       offline,
+      registry: registry ?? loadRegistryConfig({ root, privateScopes }),
       scanned: direct.scanned,
       // Both collectors report what they could not read; carry those through rather
       // than dropping them, or an unreadable manifest becomes an invisible gap.
