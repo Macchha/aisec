@@ -21,14 +21,18 @@ const PLACEHOLDER_RE = /^\$|^<|YOUR|CHANGE|EXAMPLE|XXXX/i;
 const EXACT_VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 const BROAD_ROOTS = new Set(['/', '~', '$HOME', '/Users', '/home', 'C:\\', 'C:/']);
 
-export function scanConfig(text, filePath) {
+// `servers` lets a caller that already extracted entries from a non-standard
+// shape (e.g. ~/.claude.json's per-project maps) reuse the rules while line
+// numbers still resolve against the original file text.
+export function scanConfig(text, filePath, servers = null) {
   const report = emptyReport();
-  let servers;
-  try {
-    servers = parseMcpConfig(text);
-  } catch (err) {
-    report.skipped.push(`${filePath}: config rules skipped — ${err.message}`);
-    return report;
+  if (!servers) {
+    try {
+      servers = parseMcpConfig(text);
+    } catch (err) {
+      report.skipped.push(`${filePath}: config rules skipped — ${err.message}`);
+      return report;
+    }
   }
   report.scanned.push(filePath);
 

@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { scanAll } from '../plugin/scripts/scan-all.mjs';
+import { inventory, inventoryText } from '../plugin/scripts/inventory.mjs';
 import { toSarif } from '../plugin/scripts/to-sarif.mjs';
 import { gate, buildBaseline, THRESHOLDS } from '../plugin/scripts/gate.mjs';
 
@@ -12,6 +13,8 @@ const pkg = JSON.parse(readFileSync(join(HERE, '..', 'package.json'), 'utf8'));
 const USAGE = `aisec ${pkg.version} — security scanning for MCP servers and agent applications
 
   aisec scan [path] [options]     scan a project (default path: .)
+  aisec inventory [options]       every agent + MCP server on this machine,
+                                  what is running, and config findings
   aisec version
   aisec help
 
@@ -57,7 +60,7 @@ function parseArgs(argv) {
     else rest.push(a);
   }
   if (!o.command) {
-    o.command = rest.length > 0 && ['scan', 'help', 'version'].includes(rest[0]) ? rest.shift() : 'scan';
+    o.command = rest.length > 0 && ['scan', 'inventory', 'help', 'version'].includes(rest[0]) ? rest.shift() : 'scan';
   }
   if (rest.length > 1) throw new Error(`unexpected argument: ${rest[1]}`);
   if (rest.length === 1) o.path = rest[0];
@@ -99,7 +102,9 @@ async function main() {
   if (o.command === 'version') { console.log(pkg.version); return; }
 
   try {
-    const report = await scanAll(o.path, { offline: o.offline });
+    const isInv = o.command === 'inventory';
+    if (isInv && o.path !== '.') throw new Error('inventory takes no path — it scans this machine');
+    const report = isInv ? inventory() : await scanAll(o.path, { offline: o.offline });
 
     if (o.writeBaseline) {
       writeFileSync(o.writeBaseline, JSON.stringify(buildBaseline(report), null, 2) + '\n');
@@ -114,7 +119,8 @@ async function main() {
 
     const out = o.format === 'json' ? JSON.stringify(report, null, 2)
       : o.format === 'sarif' ? JSON.stringify(toSarif(report, { version: pkg.version }), null, 2)
-        : textReport(report, result, o.path);
+        : isInv ? `${inventoryText(report)}\n\n${result.summary}`
+          : textReport(report, result, o.path);
 
     if (o.out) writeFileSync(o.out, out + '\n');
     else console.log(out);

@@ -56,6 +56,20 @@ The two are not equivalent, and the difference is the point below.
 Installed from a marketplace, the command may be addressed as
 `/aisec:aisec-review` if another plugin also defines `aisec-review`.
 
+### Machine inventory
+
+```
+aisec inventory                  # every agent client + MCP server on this machine
+aisec inventory --format json    # same, machine-readable (env values never included)
+```
+
+Reads the MCP configs of Claude Desktop, Claude Code (user, per-project and each
+project's `.mcp.json`), Cursor, Windsurf, VS Code, Gemini CLI and Zed; marks which
+servers are running now from the process table; lists agent processes; and runs
+the config rules over all of it. Read-only — the only thing executed is `ps`.
+Configs it finds but cannot parse yet (Codex TOML, Continue YAML) are listed as
+not checked.
+
 ### If you are editing the rules
 
 An install is a **snapshot**, not a live link to this repository, and there are
