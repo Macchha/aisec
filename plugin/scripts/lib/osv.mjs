@@ -178,7 +178,12 @@ export async function fetchVulnDetail(id) {
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`OSV vuln lookup failed for ${id}: HTTP ${res.status}`);
-  const v = await res.json();
+  return vulnDetail(await res.json(), id);
+}
+
+// One normalisation for both sources, so a mirrored record and a fetched one
+// can never be ranked differently.
+export function vulnDetail(v, id) {
   const aliases = Array.isArray(v?.aliases) ? v.aliases : [];
   return {
     id: String(v?.id ?? id),

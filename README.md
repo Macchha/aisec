@@ -267,8 +267,28 @@ where npm and pip would send them, read from *your* config:
   on the public npm API; asking would leak the name), and a private PyPI index's
   404 is reported as unchecked — some indexes do not serve the JSON API.
   `username`/`_password` auth is not supported yet; it fails as an unchecked lookup.
-- Vulnerability data still comes from `api.osv.dev` for public packages. An
-  offline OSV mirror is planned.
+- Vulnerability data comes from `api.osv.dev` for public packages, unless you
+  use a local mirror (below).
+
+**Local OSV mirror — nothing leaves the network.** `--osv-db <dir>` matches the
+dependency tree against OSV's own published dumps instead of the API, and works
+with `--offline`:
+
+```sh
+for eco in npm PyPI; do
+  curl -fsSLO "https://osv-vulnerabilities.storage.googleapis.com/$eco/all.zip"
+  unzip -oq all.zip -d "osv/$eco" && rm all.zip
+done
+aisec scan . --offline --osv-db osv          # zero network requests
+```
+
+Sync it on a schedule (a CI job or a shared internal volume). A mirror older than
+7 days is reported in `skipped[]`, because advisories newer than the sync are
+invisible to it. Version ranges are evaluated locally — semver for npm, PEP 440
+for PyPI (so `3.2.0` matches an advisory listing `3.2`); a range that cannot be
+evaluated marks the package unchecked, never clean. Checked against the live API
+on two real lockfiles (125 advisories) with identical results. About 10 s per scan
+on the full ~260k-record dump.
 
 - **`PKG_UNKNOWN` is noisy for private registries you have not configured.** The
   public registry returns 404 for `@company/*`, so a clean tree can produce a

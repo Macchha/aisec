@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { scanAll } from '../plugin/scripts/scan-all.mjs';
@@ -21,6 +21,9 @@ const USAGE = `aisec ${pkg.version} — security scanning for MCP servers and ag
 Options
   --format text|json|sarif   output format (default: text)
   --offline                  no network: skip OSV and registry lookups
+  --osv-db <dir>             match vulnerabilities against a local OSV mirror
+                             (<dir>/npm, <dir>/PyPI from OSV's all.zip dumps)
+                             instead of api.osv.dev; works with --offline
   --private-scope <@scope>   never send this npm scope's package names to a
                              public service (repeatable or comma-separated);
                              scopes mapped to a private registry in ~/.npmrc
@@ -40,7 +43,7 @@ those. A skipped check is never a passed check.`;
 
 function parseArgs(argv) {
   const o = {
-    command: null, path: '.', format: 'text', offline: false, privateScopes: [],
+    command: null, path: '.', format: 'text', offline: false, privateScopes: [], osvDb: null,
     failOn: 'high', failOnSkipped: false, baseline: null, writeBaseline: null, out: null,
   };
   const rest = [];
@@ -53,6 +56,7 @@ function parseArgs(argv) {
     };
     if (a === '--format') o.format = need('--format');
     else if (a === '--offline') o.offline = true;
+    else if (a === '--osv-db') o.osvDb = need(a);
     else if (a === '--private-scope') o.privateScopes.push(...need(a).split(',').map(s => s.trim()).filter(Boolean));
     else if (a === '--fail-on') o.failOn = need('--fail-on');
     else if (a === '--fail-on-skipped') o.failOnSkipped = true;
@@ -71,6 +75,12 @@ function parseArgs(argv) {
   if (rest.length === 1) o.path = rest[0];
   if (!['text', 'json', 'sarif'].includes(o.format)) {
     throw new Error(`unknown format: ${o.format} (expected text, json or sarif)`);
+  }
+  // A mistyped mirror path is a usage error, not a scan where every package is "unchecked".
+  if (o.osvDb) {
+    let dir = false;
+    try { dir = statSync(o.osvDb).isDirectory(); } catch { /* reported below */ }
+    if (!dir) throw new Error(`--osv-db: not a directory: ${o.osvDb}`);
   }
   if (!THRESHOLDS.includes(o.failOn)) {
     throw new Error(`unknown threshold: ${o.failOn} (expected one of ${THRESHOLDS.join(', ')})`);
@@ -109,7 +119,7 @@ async function main() {
   try {
     const isInv = o.command === 'inventory';
     if (isInv && o.path !== '.') throw new Error('inventory takes no path — it scans this machine');
-    const report = isInv ? inventory() : await scanAll(o.path, { offline: o.offline, privateScopes: o.privateScopes });
+    const report = isInv ? inventory() : await scanAll(o.path, { offline: o.offline, privateScopes: o.privateScopes, osvDb: o.osvDb });
 
     if (o.writeBaseline) {
       writeFileSync(o.writeBaseline, JSON.stringify(buildBaseline(report), null, 2) + '\n');

@@ -5,6 +5,7 @@ import { isMainModule } from './lib/cli.mjs';
 import { finding, emptyReport, sortFindings } from './lib/findings.mjs';
 import { parseLockfile, UnsupportedLockfile, LOCKFILE_NAMES } from './lib/lockparse.mjs';
 import { queryBatch, fetchVulnDetail, depKey } from './lib/osv.mjs';
+import { queryLocal } from './lib/osvlocal.mjs';
 import { lookupPackage } from './lib/registry.mjs';
 import { isPrivate, npmRegistryFor, PUBLIC_NPM, loadRegistryConfig } from './lib/regconfig.mjs';
 
@@ -65,7 +66,7 @@ async function mapBounded(items, limit, deadline, fn) {
 
 export async function scanDependencies({
   lockfiles = [], directDeps = [], offline = false, lookup = lookupPackage,
-  scanned = [], skipped = [], registry = null,
+  scanned = [], skipped = [], registry = null, osvDb = null,
 } = {}) {
   const report = emptyReport();
   report.scanned.push(...scanned);
@@ -123,7 +124,8 @@ export async function scanDependencies({
 
   // ---- 2. Vulnerability lookup over the full tree.
   if (uniqueDeps.length > 0) {
-    if (offline) {
+    // A local mirror needs no network, so it runs in offline mode too.
+    if (offline && !osvDb) {
       report.skipped.push(`vulnerability lookup skipped for ${uniqueDeps.length} packages — offline mode`);
     } else {
       try {
@@ -136,12 +138,16 @@ export async function scanDependencies({
             `(${[...registry.privateScopes].join(', ')}) — public advisory data does not cover them: ` +
             `${nameList(withheld.map(depKey))}`);
         }
-        const { map: vulnMap, unknown, errors } = await queryBatch(uniqueDeps.filter(d => !priv(d)));
+        const toQuery = uniqueDeps.filter(d => !priv(d));
+        const local = osvDb ? queryLocal(toQuery, osvDb) : null;
+        if (local) report.skipped.push(...local.notes);
+        const { map: vulnMap, unknown, errors } = local ?? await queryBatch(toQuery);
+        const source = local ? `the OSV mirror at ${osvDb}` : 'OSV';
         // Deps OSV never answered for are not clean — they are unchecked, and say so.
         if (unknown.size > 0) {
           const why = errors.length ? ` (${[...new Set(errors)].join('; ')})` : '';
           report.skipped.push(
-            `vulnerability lookup incomplete for ${unknown.size} package(s) — no answer from OSV${why}: ` +
+            `vulnerability lookup incomplete for ${unknown.size} package(s) — no answer from ${source}${why}: ` +
             `${[...unknown].slice(0, 5).join(', ')}${unknown.size > 5 ? `, +${unknown.size - 5} more` : ''}`);
         }
 
@@ -160,7 +166,11 @@ export async function scanDependencies({
         };
 
         const allIds = [...affected.keys()];
-        const targetIds = allIds.slice(0, MAX_ADVISORY_DETAILS);
+        // The mirror already holds every record it matched: no cap, no network.
+        const targetIds = local ? allIds : allIds.slice(0, MAX_ADVISORY_DETAILS);
+        const detailOf = local
+          ? async (id) => { const d = local.details.get(id); if (!d) throw new Error('not in mirror'); return d; }
+          : fetchVulnDetail;
         if (allIds.length > targetIds.length) {
           report.skipped.push(
             `advisory detail lookup limited to the first ${MAX_ADVISORY_DETAILS} of ${allIds.length} advisories — ` +
@@ -173,7 +183,7 @@ export async function scanDependencies({
         const abandoned = await mapBounded(
           targetIds, ADVISORY_CONCURRENCY, Date.now() + ADVISORY_DEADLINE_MS,
           async (id) => {
-            try { details.set(id, await fetchVulnDetail(id)); }
+            try { details.set(id, await detailOf(id)); }
             catch (err) { failures.push(`${id} (affects ${pkgsFor(id)}): ${err?.message ?? String(err)}`); }
           });
         if (failures.length > 0) {

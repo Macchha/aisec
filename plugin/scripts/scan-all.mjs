@@ -37,7 +37,7 @@ const MODEL_SKIP =
  * Each scanner reports its own gaps in `skipped[]`; this only concatenates and sorts.
  * Nothing here decides a check passed — that stays with the scanner that ran it.
  */
-export async function scanAll(root, { offline = false, privateScopes = [], registry = null } = {}) {
+export async function scanAll(root, { offline = false, privateScopes = [], registry = null, osvDb = null } = {}) {
   let stat;
   try { stat = statSync(root); }
   catch (err) { throw new Error(`target does not exist: ${root} (${err.code ?? err.message})`); }
@@ -73,6 +73,7 @@ export async function scanAll(root, { offline = false, privateScopes = [], regis
       lockfiles: locks.lockfiles,
       directDeps: direct.deps,
       offline,
+      osvDb,
       registry: registry ?? loadRegistryConfig({ root, privateScopes }),
       scanned: direct.scanned,
       // Both collectors report what they could not read; carry those through rather
