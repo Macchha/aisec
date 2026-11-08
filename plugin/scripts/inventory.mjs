@@ -7,8 +7,8 @@ import { execFileSync } from 'node:child_process';
 import { homedir, platform } from 'node:os';
 import { join } from 'node:path';
 import { isMainModule } from './lib/cli.mjs';
-import { emptyReport, sortFindings } from './lib/findings.mjs';
-import { parseMcpConfig } from './lib/mcpparse.mjs';
+import { emptyReport, sortFindings, finding, mask, redact, printable, lineOfKey } from './lib/findings.mjs';
+import { parseMcpConfig, MAX_CONFIG_BYTES } from './lib/mcpparse.mjs';
 import { scanConfig } from './scan-config.mjs';
 import { inspectContainers, dockerCli } from './lib/containers.mjs';
 
@@ -47,6 +47,7 @@ export const AGENTS = [
 ];
 
 const MAX_PROJECT_CONFIGS = 200;
+const USER_CONFIG_MAX = 64 * 1024 * 1024;
 
 // Only "does not exist" means absent. A sandbox (or chmod) that denies the stat
 // must surface as not-checked — otherwise a locked-down run reports zero servers.
@@ -82,9 +83,14 @@ export function inventory({ home = homedir(), procs = undefined, docker = docker
   }
   if (procs === null) report.skipped.push('process table not read on this platform — "running" state unknown, agents not listed');
 
-  const addFile = (client, file, pick) => {
+  const addFile = (client, file, pick, maxBytes = MAX_CONFIG_BYTES) => {
     let text, json;
-    try { text = readFileSync(file, 'utf8'); json = text.trim() ? JSON.parse(text) : {}; }
+    try {
+      // A cloned repo's .mcp.json is untrusted input: size-check before reading.
+      const size = statSync(file).size;
+      if (size > maxBytes) throw new Error(`${size} bytes exceeds the ${maxBytes}-byte limit`);
+      text = readFileSync(file, 'utf8'); json = text.trim() ? JSON.parse(text) : {};
+    }
     catch (err) { report.skipped.push(`${file}: ${client} config unreadable — ${err.message}`); return null; }
     for (const { scope, map } of pick(json)) {
       if (!map || typeof map !== 'object' || Object.keys(map).length === 0) continue;
@@ -95,12 +101,22 @@ export function inventory({ home = homedir(), procs = undefined, docker = docker
       report.findings.push(...r.findings);
       report.clients.push({
         client, file, scope,
-        // env values never leave this function — names only.
-        servers: servers.map(s => ({
-          name: s.serverKey, kind: s.kind, command: s.command, args: s.args, url: s.url,
-          package: s.pkg, envKeys: Object.keys(s.env),
-          running: procs ? runningPids(s, procs) : null,
-        })),
+        // env values never leave this function — names only. Args and URLs are
+        // redacted: credentials passed on the command line are just as secret.
+        servers: servers.map(s => {
+          const args = redactArgs(s.args);
+          const url = s.url && redact(s.url);
+          if (args.some((a, i) => a !== s.args[i]) || url !== s.url) {
+            report.findings.push(finding({ id: 'SECRET_INLINE', severity: 'HIGH', file, line: lineOfKey(text, s.serverKey),
+              message: `${s.serverKey} passes a credential in its ${url !== s.url ? 'URL' : 'arguments'} (masked in this report)`,
+              hint: 'Command lines and URLs are visible to every local process and land in logs. Use an env var from a keychain.' }));
+          }
+          return {
+            name: s.serverKey, kind: s.kind, command: s.command && redact(s.command), args, url,
+            package: s.pkg, envKeys: Object.keys(s.env),
+            running: procs ? runningPids(s, procs) : null,
+          };
+        }),
       });
     }
     report.scanned.push(file);
@@ -111,7 +127,7 @@ export function inventory({ home = homedir(), procs = undefined, docker = docker
     for (const rel of c.paths) {
       const file = join(home, rel);
       if (!isFile(file)) continue;
-      const json = addFile(c.client, file, c.pick);
+      const json = addFile(c.client, file, c.pick, USER_CONFIG_MAX); // your own files; ~/.claude.json grows large
       // Claude Code remembers every project it opened; each may carry a .mcp.json.
       if (json && c.client === 'Claude Code') {
         const projects = Object.keys(json.projects ?? {});
@@ -141,7 +157,8 @@ export function inventory({ home = homedir(), procs = undefined, docker = docker
 
   for (const p of procs ?? []) {
     const hit = AGENTS.find(([, re]) => re.test(p.cmd));
-    if (hit) report.agents.push({ agent: hit[0], pid: p.pid, cmd: p.cmd.slice(0, 200) });
+    // Other processes' command lines routinely carry --api-key and friends.
+    if (hit) report.agents.push({ agent: hit[0], pid: p.pid, cmd: redact(p.cmd).slice(0, 200) });
   }
 
   denied = null;
@@ -175,7 +192,13 @@ export function inventoryText(r) {
     lines.push(`       ${f.message}`);
   }
   // skipped[] is printed by the gate summary the CLI appends.
-  return lines.join('\n');
+  return lines.map(printable).join('\n');
+}
+
+// `--token value` arrives as two array items; the flag marks the next one secret.
+const SECRET_FLAG = /^--?[\w-]*(?:key|token|secret|passw(?:or)?d|auth|credential)[\w-]*$/i;
+export function redactArgs(args) {
+  return args.map((a, i) => (i > 0 && SECRET_FLAG.test(args[i - 1]) ? mask(a) : redact(a)));
 }
 
 if (isMainModule(import.meta.url)) console.log(JSON.stringify(inventory(), null, 2));

@@ -13,7 +13,9 @@ that config is where cross-server composition becomes visible, which is why
 ## SECRET_INLINE — Credential stored in plaintext in the config
 
 **What it is** (HIGH): A server's `env` block contains a literal credential
-rather than a reference resolved at launch.
+rather than a reference resolved at launch. Under `aisec inventory` it also
+fires for a credential in a server's arguments (`--token …`, `--api-key=…`) or
+URL (userinfo, secret-named query parameters), which is masked in the report.
 
 **Why it matters**: Agent configs are routinely committed, synced between
 machines, pasted into issues, and shared while debugging. A key in `.mcp.json`

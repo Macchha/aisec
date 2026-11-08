@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { scanAll } from '../plugin/scripts/scan-all.mjs';
+import { printable } from '../plugin/scripts/lib/findings.mjs';
 import { inventory, inventoryText } from '../plugin/scripts/inventory.mjs';
 import { toSarif } from '../plugin/scripts/to-sarif.mjs';
 import { gate, buildBaseline, THRESHOLDS } from '../plugin/scripts/gate.mjs';
@@ -132,11 +133,13 @@ async function main() {
       failOn: o.failOn, failOnSkipped: o.failOnSkipped, baseline,
     });
 
-    const out = o.format === 'json' ? JSON.stringify(report, null, 2)
+    let out = o.format === 'json' ? JSON.stringify(report, null, 2)
       : o.format === 'sarif' ? JSON.stringify(toSarif(report, { version: pkg.version }), null, 2)
         : isInv ? `${inventoryText(report)}\n\n${result.summary}`
           : textReport(report, result, o.path);
 
+    // Text goes to a terminal: scanned content must not carry escape sequences into it.
+    if (o.format === 'text') out = out.split('\n').map(printable).join('\n');
     if (o.out) writeFileSync(o.out, out + '\n');
     else console.log(out);
 

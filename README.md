@@ -71,6 +71,11 @@ Docker which containers are running and how they were started; and runs the
 config and container rules over all of it. Read-only — the only things executed
 are `ps`, `docker ps` and `docker inspect`. Processes and files *inside*
 containers are not inspected, and the report says so.
+
+Credentials never appear in its output: env values are reduced to names, and
+secrets in server arguments, URLs (userinfo, `?api_key=`) and process command
+lines (`--api-key …`) are masked — and reported as `SECRET_INLINE`, since a
+command line is readable by every local process.
 Configs it finds but cannot parse yet (Codex TOML, Continue YAML) are listed as
 not checked.
 

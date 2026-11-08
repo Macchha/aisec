@@ -86,11 +86,25 @@ export function loadRegistryConfig({ root = null, home = homedir(), env = proces
     }
   }
 
+  // `https://user:pass@host/…` (the usual Artifactory pip setup) cannot be fetched —
+  // fetch rejects URLs with credentials — and the password must not ride along in
+  // the URL into error messages. Move it into the auth table, keyed to that path.
+  const takeCreds = (u) => {
+    const p = new URL(u);
+    if (!p.username) return u;
+    // Keyed to the base lookups use (a PyPI index's /simple is not on the JSON API path).
+    const key = `//${p.host}${slash(p.pathname.replace(/\/simple\/?$/, ''))}`;
+    auth[key] ??= `Basic ${Buffer.from(`${decodeURIComponent(p.username)}:${decodeURIComponent(p.password)}`).toString('base64')}`;
+    p.username = ''; p.password = '';
+    return p.href;
+  };
+  for (const s of Object.keys(scopes)) scopes[s] = takeCreds(scopes[s]);
+
   const cfg = {
-    npm: validUrl(reg) ? slash(reg) : PUBLIC_NPM,
+    npm: validUrl(reg) ? slash(takeCreds(reg)) : PUBLIC_NPM,
     scopes,
     auth,
-    pypi: pypi && validUrl(pypi) ? slash(pypi.replace(/\/simple\/?$/, '')) : PUBLIC_PYPI,
+    pypi: pypi && validUrl(pypi) ? slash(takeCreds(pypi).replace(/\/simple\/?$/, '')) : PUBLIC_PYPI,
     // Scopes whose names must not reach any public service: every scope mapped to
     // a non-public registry, plus anything named with --private-scope.
     privateScopes: new Set([
@@ -99,7 +113,7 @@ export function loadRegistryConfig({ root = null, home = homedir(), env = proces
     ]),
     notes,
   };
-  if (!validUrl(reg)) notes.push(`npm registry "${reg}" is not an http(s) URL — using ${PUBLIC_NPM}`);
+  if (!validUrl(reg)) notes.push(`npm registry setting is not an http(s) URL — using ${PUBLIC_NPM}`);
   return cfg;
 }
 
@@ -117,6 +131,9 @@ export function npmRegistryFor(cfg, name) {
 // (protocol stripped). Tokens never go to any other host.
 export function authFor(cfg, url) {
   if (!cfg) return null;
+  // Never in cleartext, except to this machine.
+  const { protocol, hostname } = new URL(url);
+  if (protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(hostname)) return null;
   const bare = url.replace(/^https?:/, '');
   let best = null;
   for (const k of Object.keys(cfg.auth)) if (bare.startsWith(k) && (!best || k.length > best.length)) best = k;
