@@ -19,7 +19,8 @@ server is safe.
 
 ## Install
 
-**As a Claude Code plugin** — the full tool, all 37 rules:
+**As a Claude Code plugin** — the full tool, all 37 project rules (plus 4
+container rules that only `aisec inventory` runs):
 
 ```
 /plugin marketplace add Macchha/aisec      # or a local path to this checkout
@@ -65,8 +66,11 @@ aisec inventory --format json    # same, machine-readable (env values never incl
 
 Reads the MCP configs of Claude Desktop, Claude Code (user, per-project and each
 project's `.mcp.json`), Cursor, Windsurf, VS Code, Gemini CLI and Zed; marks which
-servers are running now from the process table; lists agent processes; and runs
-the config rules over all of it. Read-only — the only thing executed is `ps`.
+servers are running now from the process table; lists agent processes; asks
+Docker which containers are running and how they were started; and runs the
+config and container rules over all of it. Read-only — the only things executed
+are `ps`, `docker ps` and `docker inspect`. Processes and files *inside*
+containers are not inspected, and the report says so.
 Configs it finds but cannot parse yet (Codex TOML, Continue YAML) are listed as
 not checked.
 
@@ -195,6 +199,19 @@ and it was clean" are different results and the tool keeps them different.
 `TRIFECTA` is the one no single-server review produces. Each server is
 individually defensible; together they compose into an exfiltration pipeline,
 and no server's own code is at fault.
+
+### Containers — `references/rules-container.md` (deterministic, `aisec inventory` only)
+
+Applied to running containers whose name or image marks them as an agent or MCP
+server (`mcp/*`, `*claude*`, VS Code devcontainers, …). Other containers are
+listed but not judged. `SECRET_INLINE` also runs over their env.
+
+| ID | Severity | What it catches |
+|----|----------|-----------------|
+| CONTAINER_PRIVILEGED | HIGH | Container started with `--privileged` |
+| CONTAINER_DOCKER_SOCK | HIGH | Docker socket bind-mounted in |
+| CONTAINER_BROAD_MOUNT | HIGH | `/`, home directory or a parent of it bind-mounted |
+| CONTAINER_UNPINNED | MED | Image with no tag, `:latest`, and no digest |
 
 ### Dependencies — `references/rules-sca.md` (deterministic)
 

@@ -73,6 +73,7 @@ lines below are an index.
 | `references/rules-transport.md` | MCP020–MCP025 (HTTP/SSE exposure, schemas, returned content) |
 | `references/rules-config.md` | `SECRET_INLINE` … `TRIFECTA` (what `scan-config.mjs` decides) |
 | `references/rules-sca.md` | `VULN_KNOWN` … `TRUST_BOUNDARY` (what `scan-lockfile.mjs` decides) |
+| `references/rules-container.md` | `CONTAINER_*` (what `aisec inventory` decides about running containers; not part of a project review) |
 | `references/threat-model.md` | Why these rules exist, and the V1 gaps |
 
 Read `rules-config.md` and `rules-sca.md` when you need to explain or triage a

@@ -56,7 +56,7 @@ describe('SKILL.md', () => {
   it('points the model at every reference file', () => {
     const body = text();
     for (const f of ['rules-metadata.md', 'rules-primitives.md', 'rules-dataflow.md',
-                     'rules-transport.md', 'rules-config.md', 'rules-sca.md',
+                     'rules-transport.md', 'rules-config.md', 'rules-sca.md', 'rules-container.md',
                      'threat-model.md']) {
       expect(body, `SKILL.md never links references/${f}`).toContain(`references/${f}`);
     }

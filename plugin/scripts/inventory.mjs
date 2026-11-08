@@ -10,6 +10,7 @@ import { isMainModule } from './lib/cli.mjs';
 import { emptyReport, sortFindings } from './lib/findings.mjs';
 import { parseMcpConfig } from './lib/mcpparse.mjs';
 import { scanConfig } from './scan-config.mjs';
+import { inspectContainers, dockerCli } from './lib/containers.mjs';
 
 const MAC = 'Library/Application Support';
 
@@ -73,7 +74,7 @@ function runningPids(s, procs) {
   return procs.filter(p => p.cmd.includes(needle)).map(p => p.pid);
 }
 
-export function inventory({ home = homedir(), procs = undefined } = {}) {
+export function inventory({ home = homedir(), procs = undefined, docker = dockerCli } = {}) {
   const report = { ...emptyReport(), clients: [], agents: [] };
   denied = report.skipped;
   if (procs === undefined) {
@@ -129,12 +130,14 @@ export function inventory({ home = homedir(), procs = undefined } = {}) {
     if (isFile(file)) report.skipped.push(`${file}: ${u.client} — ${u.why}; its servers are not in this inventory`);
   }
 
-  // Containers / VMs run their processes outside this process table. Say so
-  // rather than implying the listing is complete.
-  // ponytail: detection only; `docker ps` + MCP image matching when containers matter.
-  if (procs?.some(p => /Docker\.app\/|(^|\/)(dockerd|containerd|colima|podman|orbstack)( |$)/i.test(p.cmd))) {
-    report.skipped.push('container runtime running — agents/MCP servers inside containers or VMs are not in this inventory');
-  }
+  // Containers run their processes outside this process table, so ask the
+  // runtime. A runtime seen in `ps` but not queryable is reported as a blind spot.
+  // ponytail: docker CLI only; podman/nerdctl when someone runs MCP there.
+  const runtimeSeen = !!procs?.some(p => /Docker\.app\/|(^|\/)(dockerd|containerd|colima|podman|orbstack)( |$)/i.test(p.cmd));
+  const ct = inspectContainers({ docker, home, runtimeSeen });
+  report.containers = ct.containers;
+  report.findings.push(...ct.findings);
+  report.skipped.push(...ct.skipped);
 
   for (const p of procs ?? []) {
     const hit = AGENTS.find(([, re]) => re.test(p.cmd));
@@ -162,6 +165,10 @@ export function inventoryText(r) {
   const byAgent = {};
   for (const a of r.agents) (byAgent[a.agent] ??= []).push(a.pid);
   for (const [a, pids] of Object.entries(byAgent)) lines.push(`  ${a.padEnd(16)} ${pids.length} process(es)`);
+  const cs = r.containers ?? [];
+  const aiCs = cs.filter(c => c.ai);
+  lines.push('', `Containers: ${cs.length} running, ${aiCs.length} agent/MCP`);
+  for (const c of aiCs) lines.push(`  ${c.name.padEnd(28)} ${c.image}`);
   lines.push('', `Findings: ${r.findings.length}`);
   for (const f of r.findings) {
     lines.push(`  ${f.severity.padEnd(4)} ${f.id.padEnd(16)} ${f.line ? `${f.file}:${f.line}` : f.file}`);

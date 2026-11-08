@@ -88,10 +88,10 @@ One-line positioning: **"Know every AI agent and MCP server on every laptop, and
 | --- | --- | --- |
 | OS-level sandbox (Claude Code sandbox: macOS Seatbelt or Linux bubblewrap; Codex sandbox) | **Yes** | Still a host process in `ps`; its config still lives in `~` |
 | aisec *itself* running inside such a sandbox | **Partly, and says so** | A denied stat or read goes to not-checked (`EACCES`/`EPERM`), never to "absent". A denied `ps` gives running state = unknown |
-| Docker, devcontainers, Colima, OrbStack, Docker MCP Toolkit | **No** | Processes run inside a VM, and configs sit in the container filesystem. Inventory flags a running container runtime as a blind spot |
+| Docker, devcontainers, Colima, OrbStack, Docker MCP Toolkit | **The config level only** | `docker ps` + `docker inspect` list every running container. Agent and MCP ones (`mcp/*`, agent names, `vsc-*`) get `CONTAINER_*` and `SECRET_INLINE` checks. Processes and files *inside* are not inspected, which `skipped[]` says. A runtime seen in `ps` but not queryable is reported as a blind spot |
 | Full VMs, Codespaces, remote dev hosts | **No** | Different machine. Run aisec there |
 
-Next for containers: `docker ps` + `docker inspect`, matched against MCP images (`mcp/*`, the Docker MCP catalog) and the env-key names in the container config.
+Next for containers: podman/nerdctl, and opt-in `docker exec`-free inspection of a container's own MCP configs through `docker cp` / `docker export`.
 
 ## Decisions (user, 2026-11-08)
 
