@@ -34,6 +34,14 @@ describe('computeCoverage', () => {
     expect(c).toHaveLength(10);
   });
 
+  it('a designed partial row whose rules did not run reports not-assessed with the demotion reason', () => {
+    const c = computeCoverage([], []);
+    expect(c.find(r => r.id === 'LLM02')).toMatchObject({
+      status: 'not-assessed',
+      why: 'none of its rules ran in this invocation; model-judgment rules run under /aisec-review',
+    });
+  });
+
   it('a row whose rules ran reports its designed status and counts findings', () => {
     const c = computeCoverage(['VULN_KNOWN'], [{ id: 'VULN_KNOWN' }, { id: 'VULN_KNOWN' }, { id: 'SECRET_INLINE' }]);
     expect(c.find(r => r.id === 'LLM03')).toMatchObject({ status: 'checked', findings: 2 });

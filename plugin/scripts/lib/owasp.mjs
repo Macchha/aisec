@@ -4,6 +4,7 @@
 //
 // `rules` lists only rules that exist today. Rows the spec marks checked or partial
 // with no rules yet are not-assessed here, with the spec's reason, until their rules land.
+// Rows with no rules yet carry a placeholder why; the spec's wording returns with their rules.
 export const OWASP_LLM = [
   { id: 'LLM01', name: 'Prompt Injection', rules: [], status: 'not-assessed',
     why: 'behavioural; needs runtime red-team (promptfoo owasp:llm, garak) and Bedrock Guardrails prompt-attack filter' },
@@ -17,13 +18,13 @@ export const OWASP_LLM = [
   { id: 'LLM06', name: 'Excessive Agency', rules: ['EXEC_SERVER'], status: 'partial',
     why: 'IaC and action-group shape are checked; whether a tool *should* exist is a design review' },
   { id: 'LLM07', name: 'System Prompt Leakage', rules: [], status: 'not-assessed',
-    why: 'what would hurt if the prompt leaked is checked; whether it leaks is runtime' },
+    why: 'rules for this row land in a later release; nothing here was assessed' },
   { id: 'LLM08', name: 'Vector and Embedding Weaknesses', rules: [], status: 'not-assessed',
     why: 'rules for this row land in a later release; nothing here was assessed' },
   { id: 'LLM09', name: 'Misinformation', rules: [], status: 'not-assessed',
     why: 'needs a golden Q&A set and a grounding eval (Bedrock evaluations, Guardrails contextual grounding)' },
   { id: 'LLM10', name: 'Unbounded Consumption', rules: [], status: 'not-assessed',
-    why: 'per-call caps are checked; API-level throttling and quotas live in the gateway, not the repo' },
+    why: 'rules for this row land in a later release; nothing here was assessed' },
 ];
 
 const DEMOTED_WHY = 'none of its rules ran in this invocation; model-judgment rules run under /aisec-review';
@@ -38,7 +39,7 @@ export function computeCoverage(ranRules, findings) {
       name: row.name,
       status: demoted ? 'not-assessed' : row.status,
       findings: findings.filter(f => row.rules.includes(f.id)).length,
-      rules: row.rules,
+      rules: [...row.rules],
       why: demoted ? DEMOTED_WHY : row.why ?? '',
     };
   });
