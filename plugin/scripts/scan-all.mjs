@@ -4,6 +4,7 @@ import { isMainModule } from './lib/cli.mjs';
 import { emptyReport, sortFindings } from './lib/findings.mjs';
 import { scanConfig, discoverConfigs, CONFIG_NAMES, CONFIG_RULES } from './scan-config.mjs';
 import { scanUnicode } from './scan-unicode.mjs';
+import { scanLlmApp, LLM_RULES } from './scan-llm.mjs';
 import { scanDependencies, collectLockfiles, collectDirectDeps, SCA_RULES } from './scan-lockfile.mjs';
 import { computeCoverage } from './lib/owasp.mjs';
 import { loadRegistryConfig } from './lib/regconfig.mjs';
@@ -71,6 +72,13 @@ export async function scanAll(root, { offline = false, privateScopes = [], regis
   // ---- Invisible characters
   try { absorb(scanUnicode(root)); }
   catch (err) { report.skipped.push(`${root}: unicode scan skipped — ${err.message}`); }
+
+  // ---- LLM app (silent skip entry unless an LLM SDK is imported)
+  try {
+    const llm = await scanLlmApp(root);
+    absorb(llm);
+    if (llm.scanned.length > 0) LLM_RULES.forEach(r => ranRules.add(r));
+  } catch (err) { report.skipped.push(`${root}: LLM app scan skipped — ${err.message}`); }
 
   // ---- Dependencies
   try {

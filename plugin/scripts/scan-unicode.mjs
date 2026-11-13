@@ -78,7 +78,7 @@ export function scanTextForInvisibles(text, filePath) {
 }
 
 const SCAN_EXT = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.json', '.md']);
-const SKIP_DIR = new Set(['node_modules', '.git', 'dist', 'build', '.venv', '__pycache__', 'coverage']);
+export const SKIP_DIR =new Set(['node_modules', '.git', 'dist', 'build', '.venv', '__pycache__', 'coverage']);
 const MAX_FILE_BYTES = 2_000_000;
 
 function* walk(dir) {

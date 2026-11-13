@@ -152,3 +152,13 @@ describe('report shape', () => {
     await expect(scanAll('/nope/not/here', { offline: true })).rejects.toThrow(/not.*exist|ENOENT/i);
   });
 });
+
+describe('LLM app scanner', () => {
+  it('runs scan-llm and records its skip on an MCP-only project', async () => {
+    const d = project({ mcp: { mcpServers: { x: { command: 'node', args: ['s.js'] } } } });
+    const before = await scanAll(d, { offline: true });
+    const llm = before.skipped.filter(s => /LLM app rules did not run/.test(s));
+    expect(llm).toHaveLength(1);
+    expect(llm[0]).toMatch(/no LLM SDK usage/);
+  });
+});
