@@ -20,7 +20,7 @@ export function sortFindings(list) {
 }
 
 export function emptyReport() {
-  return { findings: [], scanned: [], skipped: [] };
+  return { findings: [], scanned: [], skipped: [], coverage: [] };
 }
 
 // Secrets must never be printed whole, not even in an error path.

@@ -9,6 +9,12 @@ import { queryLocal } from './lib/osvlocal.mjs';
 import { lookupPackage } from './lib/registry.mjs';
 import { isPrivate, npmRegistryFor, PUBLIC_NPM, loadRegistryConfig } from './lib/regconfig.mjs';
 
+// Rule ids this scanner can emit; scan-all credits them as "ran" only for an online scan.
+export const SCA_RULES = [
+  'TRUST_BOUNDARY', 'VULN_KNOWN', 'PKG_UNKNOWN', 'DEPRECATED', 'PKG_NEW',
+  'PKG_LOWDL', 'INSTALL_SCRIPTS', 'NO_REPO', 'STALE',
+];
+
 const DAY = 86_400_000;
 const MAX_DIRECT_LOOKUPS = 25;
 // Advisory detail is one HTTP round trip per unique advisory id, each with a 10s timeout.

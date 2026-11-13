@@ -1,4 +1,4 @@
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -108,8 +108,35 @@ describe('missing inputs are skipped, never silently clean', () => {
 describe('report shape', () => {
   it('is the same shape the other tools consume', async () => {
     const r = await scanAll(tmp(), { offline: true });
-    expect(Object.keys(r).sort()).toEqual(['findings', 'scanned', 'skipped']);
+    expect(Object.keys(r).sort()).toEqual(['coverage', 'findings', 'scanned', 'skipped']);
     expect(Array.isArray(r.findings)).toBe(true);
+  });
+
+  it('attaches ten coverage rows, all not-assessed, on an empty project', async () => {
+    const r = await scanAll(tmp(), { offline: true });
+    expect(r.coverage).toHaveLength(10);
+    expect(r.coverage.every(c => c.status === 'not-assessed')).toBe(true);
+  });
+
+  it('credits LLM03 as checked when a lockfile was scanned online', async () => {
+    const d = project({
+      pkg: { name: 'x', dependencies: {} },
+      lock: { lockfileVersion: 3, packages: { 'node_modules/a': { version: '1.0.0' } } },
+    });
+    vi.stubGlobal('fetch', async () => { throw new Error('network stubbed'); });
+    try {
+      const r = await scanAll(d);
+      expect(r.coverage.find(c => c.id === 'LLM03').status).toBe('checked');
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('does not credit LLM03 for a lockfile under --offline', async () => {
+    const d = project({
+      pkg: { name: 'x', dependencies: {} },
+      lock: { lockfileVersion: 3, packages: { 'node_modules/a': { version: '1.0.0' } } },
+    });
+    const r = await scanAll(d, { offline: true });
+    expect(r.coverage.find(c => c.id === 'LLM03').status).not.toBe('checked');
   });
 
   it('rejects a target that does not exist rather than reporting it clean', async () => {

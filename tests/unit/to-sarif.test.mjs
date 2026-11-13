@@ -213,3 +213,16 @@ describe('every result carries a location, because a consumer may reject the fil
     expect(results(s)[0].locations[0].physicalLocation.artifactLocation.uri).toBe('.');
   });
 });
+
+describe('OWASP coverage', () => {
+  it('tags rules with their OWASP ids', () => {
+    const s = toSarif({ findings: [f({ id: 'SECRET_INLINE', source: 'rule' })], scanned: [], skipped: [] });
+    expect(run(s).tool.driver.rules[0].properties.tags).toContain('owasp-llm/LLM02');
+  });
+
+  it('carries coverage in run.properties', () => {
+    const coverage = [{ id: 'LLM01', status: 'not-assessed' }];
+    const s = toSarif({ findings: [], scanned: [], skipped: [], coverage });
+    expect(run(s).properties.owaspLlmCoverage).toEqual(coverage);
+  });
+});

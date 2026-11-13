@@ -6,6 +6,7 @@ import { scanAll } from '../plugin/scripts/scan-all.mjs';
 import { printable } from '../plugin/scripts/lib/findings.mjs';
 import { inventory, inventoryText } from '../plugin/scripts/inventory.mjs';
 import { toSarif } from '../plugin/scripts/to-sarif.mjs';
+import { renderCoverage } from '../plugin/scripts/lib/coverage-text.mjs';
 import { gate, buildBaseline, THRESHOLDS } from '../plugin/scripts/gate.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -103,6 +104,7 @@ function textReport(report, result, target) {
       if (f.hint) lines.push(`    → ${f.hint}`);
     }
   }
+  lines.push('', renderCoverage(report.coverage ?? []));
   lines.push('', result.summary);
   lines.push('', `${report.findings.length} finding(s), ${report.skipped.length} check(s) not run.`);
   lines.push('Automated scan, not a code audit, not a guarantee.');

@@ -13,6 +13,14 @@ const CLEAN = join(ROOT, 'tests', 'fixtures', 'clean-server');
 
 const run = (...args) => spawnSync('node', [BIN, ...args], { encoding: 'utf8' });
 
+describe('coverage table', () => {
+  it('text output always contains the coverage table', () => {
+    const out = run('scan', CLEAN, '--offline').stdout;
+    expect(out).toMatch(/OWASP LLM Top 10 coverage/);
+    expect(out).toMatch(/LLM10/);
+  });
+});
+
 describe('exit codes are the CI contract', () => {
   it('exits 1 when the gate fails', () => {
     expect(run('scan', VULN, '--offline').status).toBe(1);
@@ -64,7 +72,7 @@ describe('output', () => {
   it('emits parseable JSON with the report shape', () => {
     const { stdout } = run('scan', CLEAN, '--offline', '--format', 'json');
     const report = JSON.parse(stdout);
-    expect(Object.keys(report).sort()).toEqual(['findings', 'scanned', 'skipped']);
+    expect(Object.keys(report).sort()).toEqual(['coverage', 'findings', 'scanned', 'skipped']);
   });
 
   it('emits SARIF 2.1.0 naming itself with the real version', () => {

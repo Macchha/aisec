@@ -2,9 +2,10 @@
 import { readFileSync, statSync } from 'node:fs';
 import { isMainModule } from './lib/cli.mjs';
 import { emptyReport, sortFindings } from './lib/findings.mjs';
-import { scanConfig, discoverConfigs, CONFIG_NAMES } from './scan-config.mjs';
+import { scanConfig, discoverConfigs, CONFIG_NAMES, CONFIG_RULES } from './scan-config.mjs';
 import { scanUnicode } from './scan-unicode.mjs';
-import { scanDependencies, collectLockfiles, collectDirectDeps } from './scan-lockfile.mjs';
+import { scanDependencies, collectLockfiles, collectDirectDeps, SCA_RULES } from './scan-lockfile.mjs';
+import { computeCoverage } from './lib/owasp.mjs';
 import { loadRegistryConfig } from './lib/regconfig.mjs';
 
 /**
@@ -50,12 +51,16 @@ export async function scanAll(root, { offline = false, privateScopes = [], regis
     report.skipped.push(...r.skipped);
   };
 
+  // Rules whose scanner actually ran; computeCoverage demotes rows with none of theirs.
+  const ranRules = new Set();
+
   // ---- Agent config
   const configs = discoverConfigs(root);
   if (configs.length === 0) {
     report.skipped.push(
       `${root}: no agent config found (looked for ${CONFIG_NAMES.join(', ')}) — config rules did not run`);
   }
+  else CONFIG_RULES.forEach(r => ranRules.add(r));
   for (const file of configs) {
     try { absorb(scanConfig(readFileSync(file, 'utf8'), file)); }
     catch (err) { report.skipped.push(`${file}: config rules skipped — ${err.message}`); }
@@ -69,6 +74,8 @@ export async function scanAll(root, { offline = false, privateScopes = [], regis
   try {
     const locks = collectLockfiles(root);
     const direct = collectDirectDeps(root);
+    // VULN_KNOWN needs OSV, so an offline run does not count as SCA having run.
+    if (locks.lockfiles.length > 0 && !offline) SCA_RULES.forEach(r => ranRules.add(r));
     absorb(await scanDependencies({
       lockfiles: locks.lockfiles,
       directDeps: direct.deps,
@@ -87,6 +94,7 @@ export async function scanAll(root, { offline = false, privateScopes = [], regis
   report.skipped.push(MODEL_SKIP);
   report.findings = sortFindings(report.findings);
   report.scanned = [...new Set(report.scanned)];
+  report.coverage = computeCoverage(ranRules, report.findings);
   return report;
 }
 

@@ -64,7 +64,7 @@ describe('lineOf', () => {
 
 describe('emptyReport', () => {
   it('starts with three empty arrays', () => {
-    expect(emptyReport()).toEqual({ findings: [], scanned: [], skipped: [] });
+    expect(emptyReport()).toEqual({ findings: [], scanned: [], skipped: [], coverage: [] });
   });
 });
 

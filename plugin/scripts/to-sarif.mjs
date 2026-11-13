@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
 import { isMainModule } from './lib/cli.mjs';
+import { OWASP_LLM } from './lib/owasp.mjs';
 import { fingerprint, skipFingerprint } from './lib/fingerprint.mjs';
 
 const SCHEMA = 'https://json.schemastore.org/sarif-2.1.0.json';
@@ -24,6 +25,12 @@ const SECURITY_SEVERITY = { HIGH: '8.0', MED: '5.0', LOW: '3.0', WARN: '5.0' };
 const looksLikePath = (s) =>
   typeof s === 'string' && (s.includes('/') || s.includes('\\') || /\.[A-Za-z0-9]+$/.test(s));
 
+// rule id -> OWASP LLM ids that list it (a rule may sit under two).
+const OWASP_BY_RULE = new Map();
+for (const row of OWASP_LLM) {
+  for (const r of row.rules) OWASP_BY_RULE.set(r, [...(OWASP_BY_RULE.get(r) ?? []), row.id]);
+}
+
 function ruleFor(id, sample) {
   const rule = {
     id,
@@ -31,7 +38,8 @@ function ruleFor(id, sample) {
     shortDescription: { text: sample.message.split('\n')[0].slice(0, 120) },
     properties: {
       'security-severity': SECURITY_SEVERITY[sample.severity] ?? '5.0',
-      tags: ['security', sample.source === 'rule' ? 'deterministic' : 'model-judgment'],
+      tags: ['security', sample.source === 'rule' ? 'deterministic' : 'model-judgment',
+        ...(OWASP_BY_RULE.get(id) ?? []).map(o => `owasp-llm/${o}`)],
     },
   };
   if (sample.hint) rule.help = { text: sample.hint };
@@ -140,7 +148,10 @@ export function toSarif(report, { version = '0.1.0' } = {}) {
       invocations: [{ executionSuccessful: true, toolExecutionNotifications: notifications }],
       artifacts: scanned.map(uri => ({ location: { uri } })),
       results: [...findings.map(resultFor), ...skipped.map(skippedResult)],
-      properties: { findingCount: findings.length, skippedCount: skipped.length },
+      properties: {
+        findingCount: findings.length, skippedCount: skipped.length,
+        owaspLlmCoverage: report.coverage ?? [],
+      },
     }],
   };
 }
