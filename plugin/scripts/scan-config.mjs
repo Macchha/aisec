@@ -5,18 +5,9 @@ import { isMainModule } from './lib/cli.mjs';
 import { finding, mask, lineOfKey, emptyReport, sortFindings } from './lib/findings.mjs';
 import { parseMcpConfig } from './lib/mcpparse.mjs';
 import { KNOWN_SERVERS, capsOf } from './lib/known-servers.mjs';
-import { shannonEntropy, levenshtein } from './lib/entropy.mjs';
+import { levenshtein } from './lib/entropy.mjs';
+import { classifySecret } from './lib/secrets.mjs';
 
-const SECRET_PATTERNS = [
-  { re: /^sk-ant-[A-Za-z0-9_-]{20,}$/, what: 'Anthropic API key' },
-  { re: /^sk-[A-Za-z0-9_-]{20,}$/, what: 'OpenAI-style API key' },
-  { re: /^(ghp|gho|ghu|ghs)_[A-Za-z0-9]{36,}$/, what: 'GitHub token' },
-  { re: /^github_pat_[A-Za-z0-9_]{22,}$/, what: 'GitHub fine-grained token' },
-  { re: /^AKIA[0-9A-Z]{16}$/, what: 'AWS access key ID' },
-  { re: /^xox[baprs]-[A-Za-z0-9-]{10,}$/, what: 'Slack token' },
-  { re: /^AIza[0-9A-Za-z_-]{35}$/, what: 'Google API key' },
-];
-const PLACEHOLDER_RE = /^\$|^<|YOUR|CHANGE|EXAMPLE|XXXX/i;
 // An exact pin only: major.minor.patch with an optional prerelease/build suffix.
 const EXACT_VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 const BROAD_ROOTS = new Set(['/', '~', '$HOME', '/Users', '/home', 'C:\\', 'C:/']);
@@ -45,17 +36,14 @@ export function scanConfig(text, filePath, servers = null) {
     const line = at(s.serverKey);
 
     for (const [k, v] of Object.entries(s.env)) {
-      if (!v || PLACEHOLDER_RE.test(v)) continue;
-      const hit = SECRET_PATTERNS.find(p => p.re.test(v));
-      if (hit) {
-        add({ id: 'SECRET_INLINE', severity: 'HIGH', line,
-          message: `env ${k} contains a ${hit.what} in plaintext (${mask(v)})`,
-          hint: 'Move the value to an OS keychain / env manager and reference it as ${VAR}.' });
-      } else if (v.length >= 24 && !v.includes(' ') && shannonEntropy(v) >= 4.2) {
-        add({ id: 'SECRET_INLINE', severity: 'HIGH', line,
-          message: `env ${k} looks like a hardcoded secret (high entropy, ${mask(v)})`,
-          hint: 'Move the value to an OS keychain / env manager and reference it as ${VAR}.' });
-      }
+      const hit = classifySecret(v);
+      if (!hit) continue;
+      // Entropy hits stay at the default HIGH confidence so output is unchanged; MED is for later callers.
+      const message = hit.confidence === 'HIGH'
+        ? `env ${k} contains a ${hit.what} in plaintext (${mask(v)})`
+        : `env ${k} looks like a hardcoded secret (high entropy, ${mask(v)})`;
+      add({ id: 'SECRET_INLINE', severity: 'HIGH', line, message,
+        hint: 'Move the value to an OS keychain / env manager and reference it as ${VAR}.' });
     }
 
     if (s.pkg) {
