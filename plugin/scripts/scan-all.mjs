@@ -60,9 +60,11 @@ export async function scanAll(root, { offline = false, privateScopes = [], regis
     report.skipped.push(
       `${root}: no agent config found (looked for ${CONFIG_NAMES.join(', ')}) — config rules did not run`);
   }
-  else CONFIG_RULES.forEach(r => ranRules.add(r));
   for (const file of configs) {
-    try { absorb(scanConfig(readFileSync(file, 'utf8'), file)); }
+    try {
+      absorb(scanConfig(readFileSync(file, 'utf8'), file));
+      CONFIG_RULES.forEach(r => ranRules.add(r));
+    }
     catch (err) { report.skipped.push(`${file}: config rules skipped — ${err.message}`); }
   }
 
@@ -74,8 +76,6 @@ export async function scanAll(root, { offline = false, privateScopes = [], regis
   try {
     const locks = collectLockfiles(root);
     const direct = collectDirectDeps(root);
-    // VULN_KNOWN needs OSV, so an offline run does not count as SCA having run.
-    if (locks.lockfiles.length > 0 && !offline) SCA_RULES.forEach(r => ranRules.add(r));
     absorb(await scanDependencies({
       lockfiles: locks.lockfiles,
       directDeps: direct.deps,
@@ -87,6 +87,8 @@ export async function scanAll(root, { offline = false, privateScopes = [], regis
       // than dropping them, or an unreadable manifest becomes an invisible gap.
       skipped: [...locks.skipped, ...direct.skipped],
     }));
+    // VULN_KNOWN needs OSV, so an offline run does not count as SCA having run.
+    if (locks.lockfiles.length > 0 && !offline) SCA_RULES.forEach(r => ranRules.add(r));
   } catch (err) {
     report.skipped.push(`${root}: dependency scan skipped — ${err.message}`);
   }

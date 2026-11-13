@@ -120,15 +120,15 @@ export function scanConfig(text, filePath, servers = null) {
   return report;
 }
 
-// Names an agent config actually goes by. `/aisec-review` receives a project
-// directory, so a scanner that only accepted a file path exited 2 and dropped
-// every config rule into skipped[] — honest, but a total loss of the layer.
 // Rule ids this scanner can emit; scan-all credits them as "ran" when a config was found.
 export const CONFIG_RULES = [
   'SECRET_INLINE', 'TYPOSQUAT', 'VERSION_UNPINNED', 'FS_BROAD',
   'EXEC_SERVER', 'REMOTE_HTTP', 'REMOTE_NOAUTH', 'TRIFECTA',
 ];
 
+// Names an agent config actually goes by. `/aisec-review` receives a project
+// directory, so a scanner that only accepted a file path exited 2 and dropped
+// every config rule into skipped[] — honest, but a total loss of the layer.
 export const CONFIG_NAMES = [
   '.mcp.json', 'claude_desktop_config.json', 'mcp.json', '.vscode/mcp.json',
 ];

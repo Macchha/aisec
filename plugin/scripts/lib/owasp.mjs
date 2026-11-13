@@ -29,18 +29,28 @@ export const OWASP_LLM = [
 
 const DEMOTED_WHY = 'none of its rules ran in this invocation; model-judgment rules run under /aisec-review';
 
+// Per row, by how many of its rules ran:
+//   none  -> not-assessed (DEMOTED_WHY), unless designed not-assessed, which keeps its own why
+//   some  -> partial, naming the rules that did not run (a gap must not read as checked)
+//   all   -> the designed status and why
 export function computeCoverage(ranRules, findings) {
   const ran = new Set(ranRules);
   return OWASP_LLM.map(row => {
-    const anyRan = row.rules.some(id => ran.has(id));
-    const demoted = row.status !== 'not-assessed' && !anyRan;
+    const notRan = row.rules.filter(id => !ran.has(id));
+    let { status, why = '' } = row;
+    if (status !== 'not-assessed' && notRan.length === row.rules.length) {
+      status = 'not-assessed'; why = DEMOTED_WHY;
+    } else if (status !== 'not-assessed' && notRan.length > 0) {
+      status = 'partial';
+      why = `only ${row.rules.length - notRan.length} of ${row.rules.length} rules ran in this invocation; not run: ${notRan.join(', ')}`;
+    }
     return {
       id: row.id,
       name: row.name,
-      status: demoted ? 'not-assessed' : row.status,
+      status,
       findings: findings.filter(f => row.rules.includes(f.id)).length,
       rules: [...row.rules],
-      why: demoted ? DEMOTED_WHY : row.why ?? '',
+      why,
     };
   });
 }

@@ -118,8 +118,9 @@ describe('report shape', () => {
     expect(r.coverage.every(c => c.status === 'not-assessed')).toBe(true);
   });
 
-  it('credits LLM03 as checked when a lockfile was scanned online', async () => {
+  it('credits LLM03 as checked when config and a lockfile were both scanned online', async () => {
     const d = project({
+      mcp: { mcpServers: {} },
       pkg: { name: 'x', dependencies: {} },
       lock: { lockfileVersion: 3, packages: { 'node_modules/a': { version: '1.0.0' } } },
     });
@@ -128,6 +129,14 @@ describe('report shape', () => {
       const r = await scanAll(d);
       expect(r.coverage.find(c => c.id === 'LLM03').status).toBe('checked');
     } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('marks LLM03 partial when config ran but SCA did not', async () => {
+    const d = project({ mcp: { mcpServers: {} } });
+    const r = await scanAll(d, { offline: true });
+    const row = r.coverage.find(c => c.id === 'LLM03');
+    expect(row.status).toBe('partial');
+    expect(row.why).toMatch(/VULN_KNOWN/);
   });
 
   it('does not credit LLM03 for a lockfile under --offline', async () => {
