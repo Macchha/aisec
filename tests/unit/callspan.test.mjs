@@ -15,7 +15,7 @@ describe('callSpans', () => {
     const a = callSpans('converse(x, "a ) b")', re).spans[0];
     expect(a.complete).toBe(true);
     expect(a.text).toContain('"a ) b"');
-    const b = callSpans('converse(x, # )\n y)', re).spans[0];
+    const b = callSpans('converse(x, # )\n y)', re, { lang: 'py' }).spans[0];
     expect(b.text).toBe('converse(x, # )\n y)'.slice('converse'.length));
   });
 
@@ -32,5 +32,30 @@ describe('callSpans', () => {
 
   it('ignores a name not followed by a paren', () => {
     expect(callSpans('const converse = 1', re).spans).toEqual([]);
+  });
+
+  it('handles // comments, backtick strings, escapes (js)', () => {
+    expect(callSpans('converse(a, // )\n b)', re).spans[0].text).toBe('(a, // )\n b)');
+    expect(callSpans('converse(`x ) ${f(`y)`)} z`, 1)', re).spans[0].text).toBe('(`x ) ${f(`y)`)} z`, 1)');
+    expect(callSpans('converse("a \\" ) b")', re).spans[0].text).toBe('("a \\" ) b")');
+  });
+
+  it('handles triple-quoted strings and treats // as code in python', () => {
+    const t = 'converse("""a ) b""", x // y)';
+    expect(callSpans(t, re, { lang: 'py' }).spans[0]).toMatchObject({ text: t.slice(8), complete: true });
+  });
+
+  it('treats #x as code in js', () => {
+    expect(callSpans('converse(this.#x)', re).spans[0].text).toBe('(this.#x)');
+  });
+
+  it('ignores names inside comments and strings', () => {
+    expect(callSpans('# client.converse(x)\n', re, { lang: 'py' }).spans).toEqual([]);
+    expect(callSpans('const s = "converse(";', re).spans).toEqual([]);
+    expect(callSpans('/* converse(x) */ // converse(y)', re).spans).toEqual([]);
+  });
+
+  it('reports lines across multi-line strings', () => {
+    expect(callSpans('const a = `\n\n`;\nconverse(x)', re).spans[0].line).toBe(4);
   });
 });

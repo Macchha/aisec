@@ -1,11 +1,12 @@
 import { describe, it, expect, afterAll } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { discoverLlmFiles, scanLlmApp, LLM_RULES } from '../../plugin/scripts/scan-llm.mjs';
 
 const roots = [];
-afterAll(() => { for (const d of roots) rmSync(d, { recursive: true, force: true }); });
+const locked = [];
+afterAll(() => { for (const p of locked) chmodSync(p, 0o755); for (const d of roots) rmSync(d, { recursive: true, force: true }); });
 function repo(files) {
   const d = mkdtempSync(join(tmpdir(), 'aisec-llm-')); roots.push(d);
   for (const [p, body] of Object.entries(files)) {
@@ -51,6 +52,44 @@ describe('discoverLlmFiles', () => {
   });
 });
 
+describe('discovery edge cases', () => {
+  it('does not discover files under node_modules', () => {
+    const d = repo({ 'node_modules/x.py': BEDROCK, 'app.py': BEDROCK });
+    expect(discoverLlmFiles(d).modelCall).toEqual([join(d, 'app.py')]);
+  });
+
+  it('matches subpath and multi-name imports', () => {
+    const d = repo({
+      'a.ts': "import { zodResponseFormat } from 'openai/helpers/zod';",
+      'b.ts': "import B from '@anthropic-ai/bedrock-sdk'",
+      'c.py': 'import os, openai\n',
+    });
+    expect(discoverLlmFiles(d).modelCall).toHaveLength(3);
+  });
+
+  it('accepts a BOM-prefixed policy json', () => {
+    const d = repo({ 'p.json': '\uFEFF' + JSON.stringify({ Statement: [] }) });
+    expect(discoverLlmFiles(d).iac).toEqual([join(d, 'p.json')]);
+  });
+
+  it('records an unreadable directory and still scans its siblings', () => {
+    const d = repo({ 'app.py': BEDROCK, 'locked/x.py': BEDROCK });
+    chmodSync(join(d, 'locked'), 0o000); locked.push(join(d, 'locked'));
+    const r = discoverLlmFiles(d);
+    expect(r.modelCall).toEqual([join(d, 'app.py')]);
+    expect(r.skipped).toHaveLength(1);
+    expect(r.skipped[0]).toMatch(/locked: not readable/);
+  });
+
+  it('records an unreadable file in skipped', () => {
+    const d = repo({ 'app.py': BEDROCK, 'bad.py': BEDROCK });
+    chmodSync(join(d, 'bad.py'), 0o000); locked.push(join(d, 'bad.py'));
+    const r = discoverLlmFiles(d);
+    expect(r.modelCall).toEqual([join(d, 'app.py')]);
+    expect(r.skipped[0]).toMatch(/bad\.py: LLM app scan skipped/);
+  });
+});
+
 describe('scanLlmApp', () => {
   it('exports an empty rule list for now', () => { expect(LLM_RULES).toEqual([]); });
 
@@ -79,7 +118,7 @@ describe('scanLlmApp', () => {
   it('turns an oversized line into a skip without throwing', async () => {
     const d = repo({ 'min.js': `import O from 'openai';\nO.create(${'a'.repeat(20_001)})\n` });
     const r = await scanLlmApp(d);
-    expect(r.scanned).toEqual([join(d, 'min.js')]);
+    expect(r.scanned).toEqual([]);
     expect(r.skipped).toEqual([`${join(d, 'min.js')}: LLM app rules skipped — a line exceeds 20000 characters (minified or generated?)`]);
   });
 });

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, extname } from 'node:path';
+import { readFileSync, statSync } from 'node:fs';
 import { isMainModule } from './lib/cli.mjs';
+import { walkFiles, SKIP_DIR } from './lib/walk.mjs';
 import { finding, emptyReport, sortFindings } from './lib/findings.mjs';
 
 // Format-control and invisible codepoints that can carry hidden instructions.
@@ -77,24 +77,14 @@ export function scanTextForInvisibles(text, filePath) {
   return out;
 }
 
+export { SKIP_DIR };
 const SCAN_EXT = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.json', '.md']);
-export const SKIP_DIR =new Set(['node_modules', '.git', 'dist', 'build', '.venv', '__pycache__', 'coverage']);
 const MAX_FILE_BYTES = 2_000_000;
-
-function* walk(dir) {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.isDirectory()) {
-      if (!SKIP_DIR.has(entry.name)) yield* walk(join(dir, entry.name));
-    } else if (SCAN_EXT.has(extname(entry.name))) {
-      yield join(dir, entry.name);
-    }
-  }
-}
 
 export function scanUnicode(rootPath) {
   const report = emptyReport();
   const stat = statSync(rootPath);
-  const files = stat.isDirectory() ? [...walk(rootPath)] : [rootPath];
+  const files = stat.isDirectory() ? [...walkFiles(rootPath, { extensions: SCAN_EXT, skipped: report.skipped })] : [rootPath];
   for (const file of files) {
     let text;
     try {
