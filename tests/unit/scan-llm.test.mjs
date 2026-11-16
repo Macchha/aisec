@@ -1,8 +1,8 @@
 import { describe, it, expect, afterAll } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { discoverLlmFiles, scanLlmApp, LLM_RULES } from '../../plugin/scripts/scan-llm.mjs';
+import { discoverLlmFiles, scanLlmApp, scanLlmText, LLM_RULES } from '../../plugin/scripts/scan-llm.mjs';
 
 const roots = [];
 const locked = [];
@@ -91,7 +91,9 @@ describe('discovery edge cases', () => {
 });
 
 describe('scanLlmApp', () => {
-  it('exports an empty rule list for now', () => { expect(LLM_RULES).toEqual([]); });
+  it('owns the model-call rule ids', () => {
+    expect(LLM_RULES).toEqual(['NO_MAX_TOKENS', 'NO_GUARDRAIL', 'HF_REVISION_UNPINNED', 'REMOTE_CODE_TRUSTED', 'TLS_VERIFY_OFF']);
+  });
 
   it('skips with the SDK message on a repo with only Terraform', async () => {
     const r = await scanLlmApp(repo({ 'main.tf': 'resource "x" "y" {}' }));
@@ -120,5 +122,70 @@ describe('scanLlmApp', () => {
     const r = await scanLlmApp(d);
     expect(r.scanned).toEqual([]);
     expect(r.skipped).toEqual([`${join(d, 'min.js')}: LLM app rules skipped — a line exceeds 20000 characters (minified or generated?)`]);
+  });
+});
+
+describe('model-call rules', () => {
+  const FX = join(process.cwd(), 'tests/fixtures/llm');
+  const scanFx = (rule, kind, name) => {
+    const f = join(FX, rule, kind, name);
+    return scanLlmText(readFileSync(f, 'utf8'), f);
+  };
+  const ids = fs => fs.map(f => f.id);
+  const RULES = {
+    NO_MAX_TOKENS: ['app.py', 'app.ts'], NO_GUARDRAIL: ['app.py', 'app.ts'],
+    HF_REVISION_UNPINNED: ['app.py', 'app.ts'], REMOTE_CODE_TRUSTED: ['app.py', 'app.ts'],
+    TLS_VERIFY_OFF: ['app.py', 'app.ts', 'client.py'],
+  };
+
+  for (const [rule, files] of Object.entries(RULES)) {
+    for (const name of files) {
+      it(`${rule} fires on vulnerable/${name} and not on safe/${name}`, () => {
+        expect(ids(scanFx(rule, 'vulnerable', name))).toContain(rule);
+        expect(ids(scanFx(rule, 'safe', name))).not.toContain(rule);
+      });
+    }
+  }
+
+  it('converse(**params) with maxTokens defined in the file is not NO_MAX_TOKENS', () => {
+    const t = "import boto3\nparams = {'inferenceConfig': {'maxTokens': 512}}\nc.converse(**params)\n";
+    expect(ids(scanLlmText(t, 'a.py'))).not.toContain('NO_MAX_TOKENS');
+  });
+
+  it('converse(**params) with no definition is NO_MAX_TOKENS at MED confidence', () => {
+    const f = scanLlmText("import boto3\nc.converse(**params)\n", 'a.py').find(x => x.id === 'NO_MAX_TOKENS');
+    expect(f).toMatchObject({ confidence: 'MED', line: 2 });
+  });
+
+  it('a literal body lacking the cap is HIGH confidence', () => {
+    const f = scanLlmText("import boto3\nc.converse(modelId='m')\n", 'a.py').find(x => x.id === 'NO_MAX_TOKENS');
+    expect(f.confidence).toBe('HIGH');
+  });
+
+  it('messages.create without a guardrail is not NO_GUARDRAIL', () => {
+    expect(ids(scanLlmText("import anthropic\nc.messages.create(model='m')\n", 'a.py'))).not.toContain('NO_GUARDRAIL');
+  });
+
+  it('ignores a call that only appears in a comment or string', () => {
+    const t = "import boto3\n# c.converse(modelId='m')\ns = \"c.converse(x)\"\n";
+    expect(scanLlmText(t, 'a.py')).toEqual([]);
+  });
+
+  it('OpenSearch plaintext http fires only for an OpenSearch client file', () => {
+    const call = "c = OpenSearch(hosts=['http://search.example.com:9200'])\n";
+    expect(ids(scanLlmText('from opensearchpy import OpenSearch\n' + call, 'a.py'))).toContain('TLS_VERIFY_OFF');
+    expect(ids(scanLlmText('import anthropic\n' + call, 'a.py'))).not.toContain('TLS_VERIFY_OFF');
+  });
+
+  it('a CRLF copy gives the same ids and lines as the LF original', () => {
+    const lf = scanFx('NO_MAX_TOKENS', 'vulnerable', 'app.py');
+    const crlf = scanFx('NO_MAX_TOKENS', 'vulnerable', 'crlf.py');
+    expect(crlf.map(f => [f.id, f.line])).toEqual(lf.map(f => [f.id, f.line]));
+    expect(lf.find(f => f.id === 'NO_MAX_TOKENS').line).toBe(5);
+  });
+
+  it('scanLlmApp reports the findings for a model-call file', async () => {
+    const d = repo({ 'a.py': BEDROCK + "c.converse(modelId='m')\n" });
+    expect((await scanLlmApp(d)).findings.map(f => f.id)).toContain('NO_MAX_TOKENS');
   });
 });

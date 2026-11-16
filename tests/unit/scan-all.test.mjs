@@ -118,8 +118,9 @@ describe('report shape', () => {
     expect(r.coverage.every(c => c.status === 'not-assessed')).toBe(true);
   });
 
-  it('credits LLM03 as checked when config and a lockfile were both scanned online', async () => {
+  it('credits LLM03 as checked when config, a lockfile and a model-call file were all scanned online', async () => {
     const d = project({
+      src: "import OpenAI from 'openai';\n",
       mcp: { mcpServers: {} },
       pkg: { name: 'x', dependencies: {} },
       lock: { lockfileVersion: 3, packages: { 'node_modules/a': { version: '1.0.0' } } },

@@ -2,12 +2,12 @@
 import { readFileSync, statSync, existsSync } from 'node:fs';
 import { join, extname, basename, relative, sep } from 'node:path';
 import { isMainModule } from './lib/cli.mjs';
-import { emptyReport, sortFindings } from './lib/findings.mjs';
-import { hasOversizedLine } from './lib/callspan.mjs';
+import { emptyReport, sortFindings, finding } from './lib/findings.mjs';
+import { hasOversizedLine, callSpans } from './lib/callspan.mjs';
 import { walkFiles } from './lib/walk.mjs';
 
-/** Rule ids this scanner owns; later tasks fill it in. */
-export const LLM_RULES = [];
+/** Rule ids this scanner owns. */
+export const LLM_RULES = ['NO_MAX_TOKENS', 'NO_GUARDRAIL', 'HF_REVISION_UNPINNED', 'REMOTE_CODE_TRUSTED', 'TLS_VERIFY_OFF'];
 
 const MAX_FILE_BYTES = 2_000_000;
 const CODE_EXT = new Set(['.js', '.ts', '.mjs', '.cjs', '.py']);
@@ -23,6 +23,97 @@ export const IMPORT_RE = new RegExp([
   String.raw`^\s*import\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*` + PY_SDK,
   String.raw`^\s*from\s+` + PY_SDK,
 ].join('|'), 'm');
+
+const BEDROCK_CALL_RE = /\b(?:invoke_model(?:_with_response_stream)?|invokeModel(?:WithResponseStream)?|converse(?:_stream)?|converseStream|InvokeModel(?:Command|WithResponseStreamCommand)?|Converse(?:Command|StreamCommand)?)\b/;
+const OTHER_CALL_RE = /\b(?:messages\.create|chat\.completions\.create|completions\.create)\b/;
+const MODEL_CALL_RE = new RegExp(`${BEDROCK_CALL_RE.source}|${OTHER_CALL_RE.source}`);
+const MAX_TOKENS_RE = /\b(?:max_tokens|maxTokens|max_new_tokens|max_completion_tokens)\b/;
+const GUARDRAIL_RE = /\b(?:guardrailIdentifier|guardrailConfig|guardrail_identifier|guardrailConfiguration|guardrail_config)\b/;
+const FROM_PRETRAINED_RE = /\b(?:from_pretrained|pipeline)\b/;
+// Any revision string is accepted (a tag is weaker than a hash but still a choice); only absence fires.
+// `:` as well as `=` so the transformers.js options object `{ revision: 'main' }` counts.
+const REVISION_RE = /\brevision\s*[=:]\s*['"][^'"]+['"]/;
+const LOCAL_MODEL_RE = /^\(\s*['"][./~]/;
+const REMOTE_CODE_RE = /\btrust_remote_code\s*(?:=\s*True|:\s*true)\b/;
+const TLS_OFF_RE = /\bverify_certs\s*=\s*False\b|\brejectUnauthorized\s*:\s*false\b|\bverify\s*=\s*False\b|\bssl\s*:\s*\{[^}]*rejectUnauthorized\s*:\s*false/;
+const OPENSEARCH_HTTP_RE = /['"]http:\/\/(?!localhost|127\.0\.0\.1|\[::1\])[^'"]*['"]/;
+const OPENSEARCH_IMPORT_RE = /\bopensearchpy\b|@opensearch-project\/opensearch/;
+const OPENSEARCH_CALL_RE = /\b(?:OpenSearch|AsyncOpenSearch|Client)\b/;
+// A call whose whole argument is `params` or `**params`, or whose body is a variable.
+const BARE_ARG_RE = /^\(\s*\*{0,2}\s*([A-Za-z_]\w*)\s*\)$/;
+const BODY_ARG_RE = /\bbody\s*[=:]\s*([A-Za-z_]\w*)\s*[,)}]/;
+
+/**
+ * Is `re` set where the call's argument variable is built? Looks for `<ident> =|:` and the
+ * pattern within 40 lines after. null: the argument is not an identifier, so no resolution applies.
+ * ponytail: one hop, same file; a variable assembled elsewhere reads as unresolved (MED).
+ */
+function resolvedInFile(text, spanText, re) {
+  const ident = (BARE_ARG_RE.exec(spanText) ?? BODY_ARG_RE.exec(spanText))?.[1];
+  if (!ident) return null;
+  for (const m of text.matchAll(new RegExp(`\\b${ident}\\s*[=:]`, 'g'))) {
+    const window = text.slice(m.index).split('\n', 41).join('\n');
+    if (re.test(window)) return true;
+  }
+  return false;
+}
+
+// 1-based line of `index` inside a span that starts on `startLine`.
+const spanLine = (span, index) => span.line + (span.text.slice(0, index).match(/\n/g)?.length ?? 0);
+
+/** Model-call rules over one file's text. Pure: no I/O. */
+export function scanLlmText(text, filePath) {
+  const lang = extname(filePath) === '.py' ? 'py' : 'js';
+  const out = [];
+  const spansOf = re => callSpans(text, re, { lang }).spans;
+  const add = (id, severity, line, message, hint, confidence = 'HIGH') =>
+    out.push(finding({ id, severity, confidence, file: filePath, line, message, hint }));
+
+  // Absence is read only from a complete span; an unclosed one is a truncated file.
+  const missing = (span, re) => {
+    if (!span.complete || re.test(span.text)) return null;
+    const resolved = resolvedInFile(text, span.text, re);
+    if (resolved === true) return null;
+    return resolved === false ? 'MED' : 'HIGH';
+  };
+
+  for (const span of spansOf(MODEL_CALL_RE)) {
+    const noCap = missing(span, MAX_TOKENS_RE);
+    if (noCap) add('NO_MAX_TOKENS', 'MED', span.line, 'Model call sets no output token cap',
+      'Set max_tokens / maxTokens (Bedrock Converse: inferenceConfig.maxTokens) so one request cannot generate unbounded output', noCap);
+  }
+  for (const span of spansOf(BEDROCK_CALL_RE)) {
+    const noGuard = missing(span, GUARDRAIL_RE);
+    if (noGuard) add('NO_GUARDRAIL', 'WARN', span.line, 'Bedrock call carries no guardrail',
+      'Pass guardrailIdentifier/guardrailVersion (invoke_model) or guardrailConfig (converse) so input and output are filtered', noGuard);
+  }
+  for (const span of spansOf(FROM_PRETRAINED_RE)) {
+    if (span.complete && !REVISION_RE.test(span.text) && !LOCAL_MODEL_RE.test(span.text))
+      add('HF_REVISION_UNPINNED', 'MED', span.line, 'Hugging Face model loaded without a pinned revision',
+        'Pass revision="<commit sha>" so a changed upstream repo cannot swap the weights under you');
+    const m = REMOTE_CODE_RE.exec(span.text);
+    if (m) add('REMOTE_CODE_TRUSTED', 'HIGH', spanLine(span, m.index), 'trust_remote_code is enabled',
+      'Remove trust_remote_code, or pin a reviewed revision: the repo\'s Python runs in your process on load');
+  }
+  const tlsLines = new Set();
+  const tls = (line, message) => {
+    if (tlsLines.has(line)) return;
+    tlsLines.add(line);
+    add('TLS_VERIFY_OFF', 'HIGH', line, message,
+      'Keep certificate verification on; trust a private CA with ca_certs / ca instead of disabling the check');
+  };
+  for (const span of spansOf(/[A-Za-z_$][\w$.]*/)) {
+    const m = TLS_OFF_RE.exec(span.text);
+    if (m) tls(spanLine(span, m.index), 'TLS certificate verification is disabled');
+  }
+  if (OPENSEARCH_IMPORT_RE.test(text)) {
+    for (const span of spansOf(OPENSEARCH_CALL_RE)) {
+      const m = OPENSEARCH_HTTP_RE.exec(span.text);
+      if (m) tls(spanLine(span, m.index), 'OpenSearch client connects over plaintext http to a remote host');
+    }
+  }
+  return out;
+}
 
 function isIacName(name) {
   const ext = extname(name);
@@ -89,6 +180,7 @@ export async function scanLlmApp(root) {
       report.skipped.push(`${file}: LLM app rules skipped — a line exceeds 20000 characters (minified or generated?)`);
       continue;
     }
+    if (code.has(file)) report.findings.push(...scanLlmText(text, file));
     report.scanned.push(file);
   }
   report.findings = sortFindings(report.findings);

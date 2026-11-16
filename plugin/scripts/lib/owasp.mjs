@@ -10,7 +10,7 @@ export const OWASP_LLM = [
     why: 'behavioural; needs runtime red-team (promptfoo owasp:llm, garak) and Bedrock Guardrails prompt-attack filter' },
   { id: 'LLM02', name: 'Sensitive Information Disclosure', rules: ['SECRET_INLINE'], status: 'partial',
     why: 'secrets in config/prompts/outputs are checked; PII leakage through model answers is runtime' },
-  { id: 'LLM03', name: 'Supply Chain', rules: ['VULN_KNOWN', 'TYPOSQUAT', 'VERSION_UNPINNED'], status: 'checked' },
+  { id: 'LLM03', name: 'Supply Chain', rules: ['VULN_KNOWN', 'TYPOSQUAT', 'VERSION_UNPINNED', 'HF_REVISION_UNPINNED', 'REMOTE_CODE_TRUSTED'], status: 'checked' },
   { id: 'LLM04', name: 'Data and Model Poisoning', rules: [], status: 'not-assessed',
     why: 'depends on who can write to the knowledge base; an ingestion-path review, not a source scan' },
   { id: 'LLM05', name: 'Improper Output Handling', rules: [], status: 'not-assessed',
@@ -19,12 +19,12 @@ export const OWASP_LLM = [
     why: 'IaC and action-group shape are checked; whether a tool *should* exist is a design review' },
   { id: 'LLM07', name: 'System Prompt Leakage', rules: [], status: 'not-assessed',
     why: 'rules for this row land in a later release; nothing here was assessed' },
-  { id: 'LLM08', name: 'Vector and Embedding Weaknesses', rules: [], status: 'not-assessed',
-    why: 'rules for this row land in a later release; nothing here was assessed' },
+  { id: 'LLM08', name: 'Vector and Embedding Weaknesses', rules: ['TLS_VERIFY_OFF'], status: 'partial',
+    why: 'client TLS and IaC posture are checked; retrieval tenant isolation is APP016 under /aisec-review' },
   { id: 'LLM09', name: 'Misinformation', rules: [], status: 'not-assessed',
     why: 'needs a golden Q&A set and a grounding eval (Bedrock evaluations, Guardrails contextual grounding)' },
-  { id: 'LLM10', name: 'Unbounded Consumption', rules: [], status: 'not-assessed',
-    why: 'rules for this row land in a later release; nothing here was assessed' },
+  { id: 'LLM10', name: 'Unbounded Consumption', rules: ['NO_MAX_TOKENS', 'NO_GUARDRAIL'], status: 'partial',
+    why: 'per-call caps are checked; API-level throttling and quotas live in the gateway, not the repo' },
 ];
 
 const DEMOTED_WHY = 'none of its rules ran in this invocation; model-judgment rules run under /aisec-review';

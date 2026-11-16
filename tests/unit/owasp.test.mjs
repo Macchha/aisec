@@ -43,15 +43,15 @@ describe('computeCoverage', () => {
   });
 
   it('a row whose rules ran reports its designed status and counts findings', () => {
-    const c = computeCoverage(['VULN_KNOWN', 'TYPOSQUAT', 'VERSION_UNPINNED'], [{ id: 'VULN_KNOWN' }, { id: 'VULN_KNOWN' }, { id: 'SECRET_INLINE' }]);
+    const c = computeCoverage(['VULN_KNOWN', 'TYPOSQUAT', 'VERSION_UNPINNED', 'HF_REVISION_UNPINNED', 'REMOTE_CODE_TRUSTED'], [{ id: 'VULN_KNOWN' }, { id: 'VULN_KNOWN' }, { id: 'SECRET_INLINE' }]);
     expect(c.find(r => r.id === 'LLM03')).toMatchObject({ status: 'checked', findings: 2 });
   });
 
   it('a row with only some of its rules run is partial and names the rest', () => {
-    const c = computeCoverage(['TYPOSQUAT', 'VERSION_UNPINNED'], []);
+    const c = computeCoverage(['TYPOSQUAT', 'VERSION_UNPINNED', 'HF_REVISION_UNPINNED', 'REMOTE_CODE_TRUSTED'], []);
     expect(c.find(r => r.id === 'LLM03')).toMatchObject({
       status: 'partial',
-      why: 'only 2 of 3 rules ran in this invocation; not run: VULN_KNOWN',
+      why: 'only 4 of 5 rules ran in this invocation; not run: VULN_KNOWN',
     });
   });
 });
