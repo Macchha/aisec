@@ -2,7 +2,7 @@ import { describe, it, expect, afterAll } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { discoverLlmFiles, scanLlmApp, scanLlmText, LLM_RULES } from '../../plugin/scripts/scan-llm.mjs';
+import { discoverLlmFiles, scanLlmApp, scanLlmText, scanPromptText, LLM_RULES } from '../../plugin/scripts/scan-llm.mjs';
 
 const roots = [];
 const locked = [];
@@ -92,7 +92,7 @@ describe('discovery edge cases', () => {
 
 describe('scanLlmApp', () => {
   it('owns the model-call rule ids', () => {
-    expect(LLM_RULES).toEqual(['NO_MAX_TOKENS', 'NO_GUARDRAIL', 'HF_REVISION_UNPINNED', 'REMOTE_CODE_TRUSTED', 'TLS_VERIFY_OFF']);
+    expect(LLM_RULES).toEqual(['NO_MAX_TOKENS', 'NO_GUARDRAIL', 'HF_REVISION_UNPINNED', 'REMOTE_CODE_TRUSTED', 'TLS_VERIFY_OFF', 'PROMPT_SECRET']);
   });
 
   it('skips with the SDK message on a repo with only Terraform', async () => {
@@ -239,5 +239,36 @@ describe('model-call rules, fix round 1', () => {
   it('trust_remote_code in a comment inside the call does not fire', () => {
     const t = "from transformers import AutoModel\nAutoModel.from_pretrained('o/m', revision='abc1234',\n    # trust_remote_code=True\n)\n";
     expect(run(t).map(f => f.id)).not.toContain('REMOTE_CODE_TRUSTED');
+  });
+});
+
+describe('PROMPT_SECRET', () => {
+  const FX = join(process.cwd(), 'tests/fixtures/llm/PROMPT_SECRET');
+  const scanDir = kind => scanLlmApp(join(FX, kind));
+  const only = r => r.findings.filter(f => f.id === 'PROMPT_SECRET');
+
+  it('is an owned rule', () => expect(LLM_RULES).toContain('PROMPT_SECRET'));
+
+  it('vulnerable fixture: prompt file and prompt literal each fire, the hex checksum does not', async () => {
+    const r = await scanDir('vulnerable');
+    const hits = only(r);
+    expect(hits.map(f => [f.file.split('/').slice(-2).join('/'), f.line, f.severity, f.confidence]).sort()).toEqual([
+      ['prompts/system.md', 2, 'HIGH', 'HIGH'],
+      ['src/agent.py', 3, 'HIGH', 'HIGH'],
+    ]);
+    expect(r.scanned.some(f => f.endsWith('prompts/system.md'))).toBe(true);
+    for (const f of r.findings) {
+      expect(f.message).not.toContain('AKIAABCDEFGHIJKLMNOP');
+      expect(f.message).not.toContain('sk-ant-fakefakefakefakefake1234');
+    }
+  });
+
+  it('safe fixture: placeholders and non-prompt identifiers do not fire', async () => {
+    expect(only(await scanDir('safe'))).toEqual([]);
+  });
+
+  it('a commented-out prompt assignment is ignored', () => {
+    const t = '# SYSTEM_PROMPT = "sk-ant-fakefakefakefakefake1234"\n';
+    expect(scanPromptText(t, 'a.py', { literalOnly: true })).toEqual([]);
   });
 });

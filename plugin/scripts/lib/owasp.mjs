@@ -4,11 +4,11 @@
 //
 // `rules` lists only rules that exist today. Rows the spec marks checked or partial
 // with no rules yet are not-assessed here, with the spec's reason, until their rules land.
-// Rows with no rules yet carry a placeholder why; the spec's wording returns with their rules.
+// LLM05 has no rules yet and carries a placeholder why; the spec's wording returns with their rules.
 export const OWASP_LLM = [
   { id: 'LLM01', name: 'Prompt Injection', rules: [], status: 'not-assessed',
     why: 'behavioural; needs runtime red-team (promptfoo owasp:llm, garak) and Bedrock Guardrails prompt-attack filter' },
-  { id: 'LLM02', name: 'Sensitive Information Disclosure', rules: ['SECRET_INLINE'], status: 'partial',
+  { id: 'LLM02', name: 'Sensitive Information Disclosure', rules: ['SECRET_INLINE', 'PROMPT_SECRET'], status: 'partial',
     why: 'secrets in config/prompts/outputs are checked; PII leakage through model answers is runtime' },
   { id: 'LLM03', name: 'Supply Chain', rules: ['VULN_KNOWN', 'TYPOSQUAT', 'VERSION_UNPINNED', 'HF_REVISION_UNPINNED', 'REMOTE_CODE_TRUSTED'], status: 'checked' },
   { id: 'LLM04', name: 'Data and Model Poisoning', rules: [], status: 'not-assessed',
@@ -17,8 +17,8 @@ export const OWASP_LLM = [
     why: 'rules for this row land in a later release; nothing here was assessed' },
   { id: 'LLM06', name: 'Excessive Agency', rules: ['EXEC_SERVER'], status: 'partial',
     why: 'IaC and action-group shape are checked; whether a tool *should* exist is a design review' },
-  { id: 'LLM07', name: 'System Prompt Leakage', rules: [], status: 'not-assessed',
-    why: 'rules for this row land in a later release; nothing here was assessed' },
+  { id: 'LLM07', name: 'System Prompt Leakage', rules: ['PROMPT_SECRET'], status: 'partial',
+    why: 'what would hurt if the prompt leaked is checked; whether it leaks is runtime' },
   { id: 'LLM08', name: 'Vector and Embedding Weaknesses', rules: ['TLS_VERIFY_OFF'], status: 'partial',
     why: 'client TLS and IaC posture are checked; retrieval tenant isolation is APP016 under /aisec-review' },
   { id: 'LLM09', name: 'Misinformation', rules: [], status: 'not-assessed',

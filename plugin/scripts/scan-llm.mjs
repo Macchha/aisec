@@ -2,12 +2,13 @@
 import { readFileSync, statSync, existsSync } from 'node:fs';
 import { join, extname, basename, relative, sep } from 'node:path';
 import { isMainModule } from './lib/cli.mjs';
-import { emptyReport, sortFindings, finding } from './lib/findings.mjs';
+import { emptyReport, sortFindings, finding, mask as maskValue } from './lib/findings.mjs';
+import { classifySecret } from './lib/secrets.mjs';
 import { hasOversizedLine, callSpans, codeMask } from './lib/callspan.mjs';
 import { walkFiles } from './lib/walk.mjs';
 
 /** Rule ids this scanner owns. */
-export const LLM_RULES = ['NO_MAX_TOKENS', 'NO_GUARDRAIL', 'HF_REVISION_UNPINNED', 'REMOTE_CODE_TRUSTED', 'TLS_VERIFY_OFF'];
+export const LLM_RULES = ['NO_MAX_TOKENS', 'NO_GUARDRAIL', 'HF_REVISION_UNPINNED', 'REMOTE_CODE_TRUSTED', 'TLS_VERIFY_OFF', 'PROMPT_SECRET'];
 
 const MAX_FILE_BYTES = 2_000_000;
 const CODE_EXT = new Set(['.js', '.ts', '.mjs', '.cjs', '.py']);
@@ -140,6 +141,51 @@ export function scanLlmText(text, filePath) {
   return out;
 }
 
+const PROMPT_IDENT_RE = /\b[A-Za-z_]*(?:system|prompt|instruction)[A-Za-z_]*\s*[=:]\s*(?:f?r?['"`]{1,3})/gi;
+const TOKEN_EDGE_RE = /^["'`,;:()[\]{}<>]+|["'`,;:()[\]{}<>]+$/g;
+
+// End index of the string literal whose opening quote run `q` starts at `start`, or -1 if unclosed.
+function literalEnd(text, start, q) {
+  for (let i = start + q.length; i < text.length; i++) {
+    if (text[i] === '\\' && q.length === 1) i++;
+    else if (text.startsWith(q, i)) return i;
+  }
+  return -1;
+}
+
+/**
+ * Secrets in prompt text. Prompt-class files are read whole; for model-call files
+ * (`literalOnly`) only string literals assigned to system/prompt/instruction names.
+ * Pure: no I/O. ponytail: whitespace tokens only, a key split by spaces is missed.
+ */
+export function scanPromptText(text, filePath, { literalOnly = false } = {}) {
+  const out = [];
+  const scan = (body, firstLine, fixed = false) => body.split('\n').forEach((ln, i) => {
+    for (const raw of ln.split(/\s+/)) {
+      const token = raw.replace(TOKEN_EDGE_RE, '');
+      const hit = token.length >= 20 && classifySecret(token);
+      if (hit) out.push(finding({
+        id: 'PROMPT_SECRET', severity: 'HIGH', confidence: hit.confidence, file: filePath, line: fixed ? firstLine : firstLine + i,
+        message: `prompt contains a ${hit.what} in plaintext (${maskValue(token)})`,
+        hint: 'Assume the system prompt will be exfiltrated; nothing in it may be a credential. Load secrets at runtime and keep them out of model context.',
+      }));
+    }
+  });
+  if (!literalOnly) { scan(text, 1); return out; }
+  const lang = extname(filePath) === '.py' ? 'py' : 'js';
+  const cm = codeMask(text, { lang });
+  for (const m of text.matchAll(PROMPT_IDENT_RE)) {
+    if (cm?.comment[m.index]) continue;
+    const q = m[0].match(/['"`]+$/)[0];
+    if (q.length === 2) continue; // empty string
+    const open = m.index + m[0].length - q.length;
+    const close = literalEnd(text, open, q);
+    if (close < 0) continue;
+    scan(text.slice(open + q.length, close), lineAt(text, open), true);
+  }
+  return out;
+}
+
 function isIacName(name) {
   const ext = extname(name);
   return ext === '.tf' || /^template\.ya?ml$/.test(name) || name.endsWith('.template.json') || name === 'serverless.yml';
@@ -205,7 +251,8 @@ export async function scanLlmApp(root) {
       report.skipped.push(`${file}: LLM app rules skipped — a line exceeds 20000 characters (minified or generated?)`);
       continue;
     }
-    if (code.has(file)) report.findings.push(...scanLlmText(text, file));
+    if (code.has(file)) report.findings.push(...scanLlmText(text, file), ...scanPromptText(text, file, { literalOnly: true }));
+    else report.findings.push(...scanPromptText(text, file));
     report.scanned.push(file);
   }
   report.findings = sortFindings(report.findings);
