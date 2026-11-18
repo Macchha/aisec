@@ -1,0 +1,10 @@
+Resources:
+  Legacy:
+    Type: AWS::Elasticsearch::Domain
+    Properties:
+      DomainName: legacy
+      AccessPolicies:
+        Statement:
+          - Effect: Allow
+            Principal: '*'
+            Action: 'es:*'

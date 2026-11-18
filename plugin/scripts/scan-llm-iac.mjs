@@ -56,13 +56,14 @@ function actionNoConfirm(r, file) {
 // OpenSearch. JSON is decided from the parsed value (HIGH); YAML and HCL from the resource text (MED).
 // An option whose value is an intrinsic (`Fn::`, `!Tag`, `var.x`, `${...}`) is 'unknown': the rule still
 // fires at MED with a "could not evaluate" suffix, never as absent-at-HIGH and never as present.
-const DOMAIN_RE = /^AWS::OpenSearchService::Domain$|^aws_opensearch_domain$/;
+const DOMAIN_RE = /^AWS::(?:OpenSearchService|Elasticsearch)::Domain$|^aws_(?:opensearch|elasticsearch)_domain$/;
+const DOMAIN_POLICY_RE = /^aws_(?:opensearch|elasticsearch)_domain_policy$/;
 const SERVERLESS_RE = /^AWS::OpenSearchServerless::SecurityPolicy$|^aws_opensearchserverless_security_policy$/;
 const UNKNOWN = ' (value is an intrinsic; could not evaluate)';
 const isIntrinsic = v => !!v && typeof v === 'object' && Object.keys(v).some(k => k.startsWith('Fn::') || k === 'Ref');
 const uncommented = s => { const h = s.indexOf('#'), j = s.indexOf('//'); return s.slice(0, h === -1 ? s.length : h).slice(0, j === -1 ? s.length : j).trim(); };
 // Text values that are not literals: YAML tags, flow maps, Terraform references and interpolations.
-const exprLike = v => /^(?:!|\{|var\.|local\.|data\.|module\.)|\$\{|^[\w.]+\(/.test(v);
+const exprLike = v => /^(?:!|\{|var\.|local\.|data\.|module\.|each\.|count\.|self\.)|\$\{|^[\w.]+\(/.test(v);
 const verdict = v => exprLike(v) ? 'unknown' : /^["']?true["']?$/i.test(v) ? 'true' : 'false';
 
 // 'true' | 'false' | 'absent' | 'unknown' for `parent.child`, plus the line offset of what decided it.
@@ -85,7 +86,10 @@ function yamlOption(body, parent, child) {
   if (at === -1) return { state: 'absent', off: 0 };
   const pInd = head.exec(lines[at])[1].length, rest = uncommented(head.exec(lines[at])[2]);
   if (rest.startsWith('!')) return { state: 'unknown', off: at };
-  if (rest.startsWith('{')) { const m = new RegExp(`\\b${child}\\s*:\\s*([^,}]*)`).exec(rest); return m ? { state: verdict(m[1].trim()), off: at } : { state: 'absent', off: at }; }
+  if (rest.startsWith('{')) {
+    const m = new RegExp(`\\b${child}\\s*:\\s*([^,}]*)`).exec(rest);
+    return { state: m ? verdict(m[1].trim()) : 'absent', off: at };
+  }
   if (rest) return { state: 'absent', off: at };
   let first = -1;
   for (let i = at + 1; i < lines.length; i++) {
@@ -153,41 +157,130 @@ function opensearchNoEncryption(r, file) {
 }
 
 const VPC_RE = /\b(?:VPCOptions|vpc_options)\b/;
-const PRINCIPAL_RE = /\bPrincipal\\?["']?\s*[:=][\s{\[-]*(?:\\?["']?AWS\\?["']?\s*[:=][\s\[-]*)?\\?["']\*/g;
+const PRINCIPAL_RE = /\bPrincipal\\?["']?\s*[:=][\s{\[-]*(?:\\?["']?AWS\\?["']?\s*[:=][\s\[-]*)?\\?["']\*/;
 const CONDITION_RE = /\b[Cc]ondition\b/;
-const POLICY_VALUE_RE = /\b(?:AccessPolicies|access_policies)["']?\s*[:=]\s*(?:!|var\.|local\.|data\.|module\.|\$\{|Fn::|\{\s*"?Fn::)/;
+const EFFECT_ALLOW_RE = /\bEffect\\?["']?\s*[:=]\s*\\?["']?Allow\b/;
+const STATEMENT_KEY_RE = /\bStatement\\?["']?[ \t]*[:=]/g;
+const NETWORK_TYPE_RE = /\b[Tt]ype["']?\s*[:=]\s*["']?network\b/;
 const PUBLIC_NETWORK_RE = /\bAllowFromPublic\\?["']?\s*[:=]\s*true\b/;
-const NETWORK_POLICY_VALUE_RE = /\b(?:Policy|policy)["']?\s*[:=]\s*(?:!|var\.|local\.|data\.|module\.|\$\{|Fn::|\{\s*"?Fn::)/;
+const NOT_LITERAL = '(?:!|var\\.|local\\.|data\\.|module\\.|each\\.|count\\.|self\\.|file\\(|templatefile\\(|\\$\\{|Fn::|\\{\\s*"?(?:Fn::|Ref"?\\s*:))';
+const POLICY_VALUE_RE = new RegExp(`\\b(?:AccessPolicies|access_policies)["']?\\s*[:=]\\s*${NOT_LITERAL}`);
+const NETWORK_POLICY_VALUE_RE = new RegExp(`\\b(?:Policy|policy)["']?\\s*[:=]\\s*${NOT_LITERAL}`);
 
-// ponytail: a statement is the text from one wildcard Principal to the next; a Condition written before
-// its Principal is missed (fires). A real statement parser would be the first dependency.
-function opensearchPublic(r, file) {
-  const isDomain = DOMAIN_RE.test(r.type);
-  if (!isDomain && !SERVERLESS_RE.test(r.type)) return [];
-  const make = (what, hint, unknown, off) => finding({
-    id: 'OPENSEARCH_PUBLIC', severity: 'HIGH', confidence: unknown ? 'MED' : confidenceOf(r), file, line: r.line + off,
-    message: `${r.name} ${what}${unknown ? UNKNOWN : ''}`, hint,
-  });
-  const lineAt = lineIndex(r.body);
-  const off = i => r.format === 'json' ? 0 : lineAt(i) - 1;
-  if (!isDomain) {
-    const m = PUBLIC_NETWORK_RE.exec(r.body);
-    if (m) return [make('has a network policy with AllowFromPublic: true', 'Restrict the collection to VPC endpoints (SourceVPCEs) instead of the public internet.', false, off(m.index))];
-    const u = NETWORK_POLICY_VALUE_RE.exec(r.body);
-    return u ? [make('has a network policy whose value could not be read', 'Restrict the collection to VPC endpoints.', true, off(u.index))] : [];
-  }
-  const hasVpc = r.format === 'json' ? r.value?.VPCOptions != null : VPC_RE.test(r.body);
-  if (hasVpc) return [];
-  const source = r.format === 'json' ? JSON.stringify(r.value?.AccessPolicies ?? '') : r.body;
-  const hits = [...source.matchAll(PRINCIPAL_RE)];
-  for (let k = 0; k < hits.length; k++) {
-    const stmt = source.slice(hits[k].index, k + 1 < hits.length ? hits[k + 1].index : source.length);
-    if (!CONDITION_RE.test(stmt)) {
-      return [make('is outside a VPC and its access policy allows Principal * with no Condition', 'Put the domain in a VPC, or restrict the policy to named principals or add a Condition.', false, r.format === 'json' ? 0 : off(hits[k].index))];
+// Blank a trailing `# ...` / `// ...` comment on each line (length kept, so indexes still line up).
+function stripComments(text) {
+  return text.replace(COMMENT_LINE_RE, m => ' '.repeat(m.length)).split('\n').map(l => {
+    for (let i = 0; i < l.length; i++) {
+      if ((l[i] === '#' || (l[i] === '/' && l[i + 1] === '/')) && (i === 0 || l[i - 1] === ' ' || l[i - 1] === '\t')) return l.slice(0, i) + ' '.repeat(l.length - i);
+    }
+    return l;
+  }).join('\n');
+}
+
+// Statement extents [start, end) in policy text. A `Statement:` followed by a newline is a YAML block (one
+// `- ` item each); one followed by `[`/`{` is a flow/JSON/HCL list whose `{...}` elements are cut with hclEnd.
+// Each key resumes after what it consumed, so the walk is linear. Throws on HCL nesting too deep.
+function statementSpans(text) {
+  const spans = [];
+  STATEMENT_KEY_RE.lastIndex = 0;
+  for (let m; (m = STATEMENT_KEY_RE.exec(text));) {
+    let p = STATEMENT_KEY_RE.lastIndex;
+    while (text[p] === ' ' || text[p] === '\t') p++;
+    const c = text[p];
+    if (c === '{') {
+      const e = hclEnd(text, p);
+      if (e === -1) break;
+      spans.push([p, e + 1]); STATEMENT_KEY_RE.lastIndex = e + 1;
+    } else if (c === '[') {
+      let q = p + 1;
+      while (q < text.length && text[q] !== ']') {
+        if (text[q] !== '{') { q++; continue; }
+        const e = hclEnd(text, q);
+        if (e === -1) { q = text.length; break; }
+        spans.push([q, e + 1]); q = e + 1;
+      }
+      STATEMENT_KEY_RE.lastIndex = q;
+    } else if (c === '\n' || c === '\r') {
+      let ls = text.indexOf('\n', p) + 1, base = -1, start = -1;
+      const push = end => { if (start !== -1) spans.push([start, end]); start = -1; };
+      for (; ls > 0 && ls < text.length;) {
+        let nl = text.indexOf('\n', ls);
+        if (nl === -1) nl = text.length;
+        let i = ls;
+        while (i < nl && (text[i] === ' ' || text[i] === '\t' || text[i] === '\r')) i++;
+        if (i < nl) {
+          if (base === -1) base = i - ls;
+          const ind = i - ls;
+          if (ind < base) break;
+          if (ind === base && text[i] === '-') { push(ls); start = ls; }
+          else if (ind === base && start === -1) start = ls; // a mapping, not a list
+          else if (ind === base) break;
+        }
+        ls = nl + 1;
+      }
+      push(Math.min(ls > 0 ? ls : text.length, text.length));
+      STATEMENT_KEY_RE.lastIndex = Math.max(STATEMENT_KEY_RE.lastIndex, Math.min(ls, text.length));
     }
   }
-  const u = r.format === 'json' ? (/"Fn::/.test(source) ? { index: 0 } : null) : POLICY_VALUE_RE.exec(r.body);
-  return u ? [make('is outside a VPC and its access policy could not be read', 'Put the domain in a VPC or restrict the policy.', true, off(u.index))] : [];
+  return spans;
+}
+
+const isWildcardPrincipal = p => p === '*' || [].concat(p?.AWS ?? []).includes('*');
+const hasCondition = s => Object.keys(s).some(k => k.toLowerCase() === 'condition');
+
+// `{ off }` for the first Allow statement open to everyone with no Condition, `{ unknown, off }` when the
+// policy is built by an intrinsic and could not be read, `null` when it is fine.
+function openPolicy(r, clean) {
+  if (r.format === 'json') {
+    let pol = r.value?.AccessPolicies;
+    if (typeof pol === 'string') { try { pol = JSON.parse(pol); } catch { return { unknown: true, off: 0 }; } }
+    if (pol == null) return null;
+    if (isIntrinsic(pol) || isIntrinsic(pol.Statement)) return { unknown: true, off: 0 };
+    const hit = [].concat(pol.Statement ?? []).some(s => s && typeof s === 'object' && s.Effect === 'Allow' && isWildcardPrincipal(s.Principal) && !hasCondition(s));
+    return hit ? { off: 0 } : null;
+  }
+  const lineAt = lineIndex(clean);
+  let spans;
+  try { spans = statementSpans(clean); } catch { spans = []; }
+  for (const [a, b] of spans) {
+    const st = clean.slice(a, b);
+    if (EFFECT_ALLOW_RE.test(st) && PRINCIPAL_RE.test(st) && !CONDITION_RE.test(st)) return { off: lineAt(a + st.search(/\S/)) - 1 };
+  }
+  const u = POLICY_VALUE_RE.exec(clean);
+  return u ? { unknown: true, off: lineAt(u.index) - 1 } : null;
+}
+
+const publicFinding = (r, file, what, hint, unknown, off) => finding({
+  id: 'OPENSEARCH_PUBLIC', severity: 'HIGH', confidence: unknown ? 'MED' : confidenceOf(r), file, line: r.line + off,
+  message: `${what}${unknown ? UNKNOWN : ''}`, hint,
+});
+const OPEN_HINT = 'Put the domain in a VPC, or restrict the policy to named principals or add a Condition.';
+const hasVpc = (r, clean) => r.format === 'json' ? r.value?.VPCOptions != null : VPC_RE.test(clean);
+
+// Serverless network policies, domains, and (in the same .tf file) separate domain-policy resources.
+function opensearchPublic(r, file, ctx) {
+  if (DOMAIN_POLICY_RE.test(r.type)) {
+    const domain = ctx?.domains.get(/\baws_(?:opensearch|elasticsearch)_domain\.[\w-]+/.exec(r.body)?.[0]);
+    if (!domain || hasVpc(domain, stripComments(domain.body))) return [];
+    const o = openPolicy(r, stripComments(r.body));
+    return o ? [publicFinding(r, file, `${r.name} (policy for domain ${domain.name}) allows Principal * with no Condition and the domain is outside a VPC`, OPEN_HINT, o.unknown, 0)] : [];
+  }
+  const isDomain = DOMAIN_RE.test(r.type);
+  if (!isDomain && !SERVERLESS_RE.test(r.type)) return [];
+  if (!isDomain) {
+    if (r.format === 'json' && typeof r.value?.Type === 'string' && r.value.Type !== 'network') return [];
+    const clean = r.format === 'json' ? r.body : stripComments(r.body);
+    if (r.format !== 'json' && !NETWORK_TYPE_RE.test(clean)) return [];
+    const lineAt = lineIndex(clean), off = i => r.format === 'json' ? 0 : lineAt(i) - 1;
+    const m = PUBLIC_NETWORK_RE.exec(clean);
+    if (m) return [publicFinding(r, file, `${r.name} has a network policy with AllowFromPublic: true`, 'Restrict the collection to VPC endpoints (SourceVPCEs) instead of the public internet.', false, off(m.index))];
+    const u = NETWORK_POLICY_VALUE_RE.exec(clean);
+    return u ? [publicFinding(r, file, `${r.name} has a network policy whose value could not be read`, 'Restrict the collection to VPC endpoints.', true, off(u.index))] : [];
+  }
+  const clean = r.format === 'json' ? '' : stripComments(r.body);
+  if (hasVpc(r, clean)) return [];
+  const o = openPolicy(r, clean);
+  return o ? [publicFinding(r, file, `${r.name} is outside a VPC and ${o.unknown ? 'its access policy could not be read' : 'its access policy allows Principal * with no Condition'}`, OPEN_HINT, o.unknown, o.off)] : [];
 }
 
 // Per-resource rules: (resource, file) => findings. A new IaC rule is one more entry here.
@@ -202,7 +295,8 @@ export function scanLlmIac(files) {
     catch (err) { report.skipped.push(`${file}: LLM app scan skipped — ${err.message}`); continue; }
     const { resources, error } = splitResources(text, file);
     if (error) { report.skipped.push(`${file}: IaC rules skipped — ${error}`); continue; }
-    for (const r of resources) for (const rule of RESOURCE_RULES) report.findings.push(...rule(r, file));
+    const ctx = { domains: new Map(resources.filter(r => DOMAIN_RE.test(r.type)).map(r => [`${r.type}.${r.name}`, r])) };
+    for (const r of resources) for (const rule of RESOURCE_RULES) report.findings.push(...rule(r, file, ctx));
     report.scanned.push(file);
   }
   return report;

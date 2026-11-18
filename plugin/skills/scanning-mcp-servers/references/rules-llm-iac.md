@@ -191,9 +191,11 @@ resource "aws_opensearchserverless_security_policy" "net" {
 }
 ```
 
-**Detection**: JSON is read from the parsed value (HIGH); YAML and HCL from resource text (MED). A statement is the text from one wildcard `Principal` to the next; any `Condition` key in it restricts. Serverless policies are read both as JSON-in-a-string and as `jsonencode`. An access policy or network policy built by an intrinsic (`!Sub`, `Fn::Join`, `var.x`, `data....json`) cannot be read: the rule fires at MED with `(value is an intrinsic; could not evaluate)`.
+**Detection**: JSON is read from the parsed value (HIGH); YAML and HCL from resource text (MED). The check is per statement: an `Effect: Allow` statement with a wildcard `Principal` and no `Condition` key in that statement fires (a YAML `- ` item, an HCL or JSON `{...}` element; JSON is read from the parsed value). Comments are ignored. Only network policies (`Type: network`) are read for `AllowFromPublic`. `AWS::Elasticsearch::Domain` and `aws_elasticsearch_domain` are read like their OpenSearch twins. Serverless policies are read both as JSON-in-a-string and as `jsonencode`. An access policy or network policy built by an intrinsic (`!Sub`, `Fn::Join`, `var.x`, `data....json`) cannot be read: the rule fires at MED with `(value is an intrinsic; could not evaluate)`.
 
-**False positives**: A `Condition` written before its `Principal` in YAML or HCL is not seen, so the statement fires. A separate `aws_opensearch_domain_policy` resource is not read.
+**False positives**: A policy that reaches the domain only through a module or another file is judged on what the resource text shows; an intrinsic value fires at MED.
+
+**False negatives**: A separate `aws_opensearch_domain_policy` / `aws_elasticsearch_domain_policy` is read only when it references its domain as `aws_opensearch_domain.<name>.` and that domain is in the same `.tf` file; cross-file links are not resolved. Policies written as one escaped JSON string in HCL are not cut into statements.
 
 ## OPENSEARCH_NO_FGAC — Fine-grained access control off
 
