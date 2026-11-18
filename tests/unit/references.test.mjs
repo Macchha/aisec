@@ -12,6 +12,7 @@ const FILES = {
                          'EXEC_SERVER', 'REMOTE_HTTP', 'REMOTE_NOAUTH', 'TRIFECTA'],
   'rules-llm-code.md':  ['NO_MAX_TOKENS', 'NO_GUARDRAIL', 'HF_REVISION_UNPINNED',
                          'REMOTE_CODE_TRUSTED', 'TLS_VERIFY_OFF', 'PROMPT_SECRET'],
+  'rules-llm-iac.md':   ['IAM_WILDCARD', 'ACTION_NO_CONFIRM'],
   'rules-sca.md':       ['VULN_KNOWN', 'DEPRECATED', 'PKG_UNKNOWN', 'PKG_NEW',
                          'PKG_LOWDL', 'INSTALL_SCRIPTS', 'NO_REPO', 'STALE', 'TRUST_BOUNDARY'],
   'rules-container.md': ['CONTAINER_PRIVILEGED', 'CONTAINER_DOCKER_SOCK',

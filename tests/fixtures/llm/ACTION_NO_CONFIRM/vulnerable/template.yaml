@@ -1,0 +1,12 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Resources:
+  OrdersGroup:
+    Type: AWS::Bedrock::AgentActionGroup
+    Properties:
+      ActionGroupName: orders
+      FunctionSchema:
+        Functions:
+          - Name: get_order
+            Description: Look up an order
+          - Name: transfer_funds
+            Description: Move money

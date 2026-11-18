@@ -15,7 +15,7 @@ export const OWASP_LLM = [
     why: 'depends on who can write to the knowledge base; an ingestion-path review, not a source scan' },
   { id: 'LLM05', name: 'Improper Output Handling', rules: [], status: 'not-assessed',
     why: 'rules for this row land in a later release; nothing here was assessed' },
-  { id: 'LLM06', name: 'Excessive Agency', rules: ['EXEC_SERVER'], status: 'partial',
+  { id: 'LLM06', name: 'Excessive Agency', rules: ['EXEC_SERVER', 'IAM_WILDCARD', 'ACTION_NO_CONFIRM'], status: 'partial',
     why: 'IaC and action-group shape are checked; whether a tool *should* exist is a design review' },
   { id: 'LLM07', name: 'System Prompt Leakage', rules: ['PROMPT_SECRET'], status: 'partial',
     why: 'what would hurt if the prompt leaked is checked; whether it leaks is runtime' },

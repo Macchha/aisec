@@ -92,7 +92,7 @@ describe('discovery edge cases', () => {
 
 describe('scanLlmApp', () => {
   it('owns the model-call rule ids', () => {
-    expect(LLM_RULES).toEqual(['NO_MAX_TOKENS', 'NO_GUARDRAIL', 'HF_REVISION_UNPINNED', 'REMOTE_CODE_TRUSTED', 'TLS_VERIFY_OFF', 'PROMPT_SECRET']);
+    expect(LLM_RULES).toEqual(['NO_MAX_TOKENS', 'NO_GUARDRAIL', 'HF_REVISION_UNPINNED', 'REMOTE_CODE_TRUSTED', 'TLS_VERIFY_OFF', 'PROMPT_SECRET', 'IAM_WILDCARD', 'ACTION_NO_CONFIRM']);
   });
 
   it('skips with the SDK message on a repo with only Terraform', async () => {
@@ -316,5 +316,80 @@ describe('PROMPT_SECRET', () => {
 
   it('a two-label hostname is path-like and not a MED secret', () => {
     expect(scanPromptText('host Zq8xK2mNvB7wR4tYpL3d.example.com\n', 'p.md')).toEqual([]);
+  });
+});
+
+describe('IaC rules', () => {
+  const FX = join(process.cwd(), 'tests/fixtures/llm');
+  const IAC_IDS = ['IAM_WILDCARD', 'ACTION_NO_CONFIRM'];
+  const iacHits = async (rule, kind) => {
+    const r = await scanLlmApp(join(FX, rule, kind));
+    return r.findings.filter(f => IAC_IDS.includes(f.id)).map(f => [f.id, f.file.slice(join(FX, rule, kind).length + 1), f.line, f.severity, f.confidence]);
+  };
+
+  it('IAM_WILDCARD fires on each vulnerable format and not on the safe ones', async () => {
+    expect((await iacHits('IAM_WILDCARD', 'vulnerable')).sort()).toEqual([
+      ['IAM_WILDCARD', 'main.tf', 8, 'HIGH', 'MED'],
+      ['IAM_WILDCARD', 'policy.json', 3, 'HIGH', 'HIGH'],
+      ['IAM_WILDCARD', 'template.yaml', 11, 'HIGH', 'MED'],
+    ]);
+    expect(await iacHits('IAM_WILDCARD', 'safe')).toEqual([]);
+  });
+
+  it('ACTION_NO_CONFIRM fires per mutating function without confirmation', async () => {
+    expect((await iacHits('ACTION_NO_CONFIRM', 'vulnerable')).sort()).toEqual([
+      ['ACTION_NO_CONFIRM', 'main.tf', 12, 'MED', 'MED'],
+      ['ACTION_NO_CONFIRM', 'template.yaml', 11, 'MED', 'MED'],
+    ]);
+    expect(await iacHits('ACTION_NO_CONFIRM', 'safe')).toEqual([]);
+  });
+
+  it('a CRLF .tf gives the same ids and lines as LF', async () => {
+    for (const rule of IAC_IDS) {
+      const tf = readFileSync(join(FX, rule, 'vulnerable/main.tf'), 'utf8');
+      const run = async text => (await scanLlmApp(repo({ 'src/app.py': BEDROCK, 'main.tf': text })))
+        .findings.filter(f => f.id === rule).map(f => [f.id, f.line]);
+      const lf = await run(tf);
+      expect(lf.length).toBeGreaterThan(0);
+      expect(await run(tf.replace(/\n/g, '\r\n'))).toEqual(lf);
+    }
+  });
+
+  it('an IaC-only repo yields no IaC findings, just the SDK skip', async () => {
+    const tf = readFileSync(join(FX, 'IAM_WILDCARD/vulnerable/main.tf'), 'utf8');
+    const r = await scanLlmApp(repo({ 'main.tf': tf }));
+    expect(r.findings).toEqual([]);
+    expect(r.skipped.join('\n')).toMatch(/no LLM SDK usage/);
+  });
+
+  it('records IaC files as scanned and a parse failure as a skip', async () => {
+    const d = repo({ 'src/app.py': BEDROCK, 'main.tf': 'resource "t" "a" {\n', 'template.yaml': 'Resources:\n', 'cdk.out/a.template.json': '{nope' });
+    const r = await scanLlmApp(d);
+    expect(r.scanned).toContain(join(d, 'template.yaml'));
+    expect(r.skipped).toContain(`${join(d, 'main.tf')}: IaC rules skipped — unbalanced braces in t "a"`);
+  });
+
+  it('owns the IaC rule ids', () => expect(LLM_RULES).toEqual(expect.arrayContaining(IAC_IDS)));
+
+  describe('linear time on hostile action groups', () => {
+    const big = 50_000;
+    const group = body => 'Resources:\n  G:\n    Type: AWS::Bedrock::AgentActionGroup\n    Properties:\n      FunctionSchema:\n' + body;
+    const shapes = {
+      'Name then spaces': 'Name' + ' '.repeat(big),
+      'name colon spaces': '        Name:' + ' '.repeat(big),
+      'quoted name spaces': 'name"' + ' '.repeat(big),
+      'operationId spaces': 'operationId' + ' '.repeat(big),
+      'repeated operationId quotes': 'operationId\\"'.repeat(big / 14),
+      'repeated mutating names': '          - Name: delete_x\n'.repeat(big / 25),
+      'RequireConfirmation spaces': 'Name: delete_x\nRequireConfirmation' + ' '.repeat(big),
+    };
+    for (const [name, body] of Object.entries(shapes)) {
+      it(name, async () => {
+        const d = repo({ 'src/app.py': BEDROCK, 'template.yaml': group(body) });
+        const t = performance.now();
+        await scanLlmApp(d);
+        expect(performance.now() - t).toBeLessThan(200);
+      });
+    }
   });
 });

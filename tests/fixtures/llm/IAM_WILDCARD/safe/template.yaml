@@ -1,0 +1,12 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Resources:
+  AgentRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Policies:
+        - PolicyName: agent
+          PolicyDocument:
+            Statement:
+              - Effect: Allow
+                Action: !Ref ActionParam
+                Resource: !Sub 'arn:aws:bedrock:${AWS::Region}::foundation-model/*'

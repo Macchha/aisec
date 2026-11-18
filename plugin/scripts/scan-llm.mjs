@@ -6,9 +6,11 @@ import { emptyReport, sortFindings, finding, mask as maskValue } from './lib/fin
 import { classifySecret } from './lib/secrets.mjs';
 import { hasOversizedLine, callSpans, codeMask } from './lib/callspan.mjs';
 import { walkFiles } from './lib/walk.mjs';
+import { IAC_RULES, scanLlmIac } from './scan-llm-iac.mjs';
 
 /** Rule ids this scanner owns. */
-export const LLM_RULES = ['NO_MAX_TOKENS', 'NO_GUARDRAIL', 'HF_REVISION_UNPINNED', 'REMOTE_CODE_TRUSTED', 'TLS_VERIFY_OFF', 'PROMPT_SECRET'];
+const CODE_RULES = ['NO_MAX_TOKENS', 'NO_GUARDRAIL', 'HF_REVISION_UNPINNED', 'REMOTE_CODE_TRUSTED', 'TLS_VERIFY_OFF', 'PROMPT_SECRET'];
+export const LLM_RULES = [...CODE_RULES, ...IAC_RULES];
 
 const MAX_FILE_BYTES = 2_000_000;
 const CODE_EXT = new Set(['.js', '.ts', '.mjs', '.cjs', '.py']);
@@ -277,6 +279,10 @@ export async function scanLlmApp(root) {
     else report.findings.push(...scanPromptText(text, file));
     report.scanned.push(file);
   }
+  const iac = scanLlmIac(found.iac);
+  report.findings.push(...iac.findings);
+  report.scanned.push(...iac.scanned);
+  report.skipped.push(...iac.skipped);
   report.findings = sortFindings(report.findings);
   return report;
 }

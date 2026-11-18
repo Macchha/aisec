@@ -1,0 +1,167 @@
+import { describe, it, expect } from 'vitest';
+import { splitResources, wildcardPolicy } from '../../plugin/scripts/lib/iac.mjs';
+
+const TF = `# header
+resource "aws_iam_role" "agent" {
+  name = "a}b"
+}
+
+data "aws_iam_policy_document" "doc" {
+  statement {
+    actions   = ["*"]
+    resources = ["*"]
+  }
+}
+`;
+
+describe('splitResources', () => {
+  it('slices Terraform resources and data policy documents with lines', () => {
+    const { resources } = splitResources(TF, 'main.tf');
+    expect(resources.map(r => [r.name, r.type, r.line, r.format])).toEqual([
+      ['agent', 'aws_iam_role', 2, 'hcl'],
+      ['doc', 'data.aws_iam_policy_document', 6, 'hcl'],
+    ]);
+    expect(resources[0].body).toBe('resource "aws_iam_role" "agent" {\n  name = "a}b"\n}');
+  });
+
+  it('does not end an HCL body at a brace inside a string, interpolation, comment or heredoc', () => {
+    const tf = 'resource "t" "a" {\n  x = "}"\n  y = "${lookup(var.m, "}")}"\n  # }\n  z = <<EOT\n}\nEOT\n  w = 1\n}\nresource "t" "b" {\n}\n';
+    const { resources, error } = splitResources(tf, 'a.tf');
+    expect(error).toBeUndefined();
+    expect(resources.map(r => r.name)).toEqual(['a', 'b']);
+    expect(resources[0].body).toContain('w = 1');
+  });
+
+  it('reports unbalanced HCL as an error', () => {
+    const r = splitResources('resource "t" "a" {\n  x = 1\n', 'a.tf');
+    expect(r.resources).toEqual([]);
+    expect(r.error).toMatch(/unbalanced braces/);
+  });
+
+  it('slices YAML resources by indent, with Type and line', () => {
+    const y = 'AWSTemplateFormatVersion: x\nResources:\n  One:\n    Type: AWS::IAM::Role\n    Properties:\n      Type: nested\n  # note\n  Two:\n    Type: AWS::S3::Bucket\nOutputs:\n  Out:\n    Value: 1\n';
+    const { resources } = splitResources(y, 'template.yaml');
+    expect(resources.map(r => [r.name, r.type, r.line, r.format])).toEqual([
+      ['One', 'AWS::IAM::Role', 3, 'yaml'], ['Two', 'AWS::S3::Bucket', 8, 'yaml'],
+    ]);
+    expect(resources[0].body).not.toContain('Two');
+    expect(resources[1].body).not.toContain('Outputs');
+  });
+
+  it('slices CloudFormation JSON and a standalone policy', () => {
+    const cfn = '{\n  "Resources": {\n    "Role": { "Type": "AWS::IAM::Role", "Properties": { "A": 1 } },\n    "Bkt": { "Type": "AWS::S3::Bucket" }\n  }\n}';
+    const { resources } = splitResources(cfn, 'a.template.json');
+    expect(resources.map(r => [r.name, r.type, r.line, r.format])).toEqual([
+      ['Role', 'AWS::IAM::Role', 3, 'json'], ['Bkt', 'AWS::S3::Bucket', 4, 'json'],
+    ]);
+    expect(resources[0].value).toEqual({ A: 1 });
+    const pol = splitResources('{\n "Statement": [{"Effect":"Allow"}]\n}', 'policy.json').resources;
+    expect(pol).toHaveLength(1);
+    expect(pol[0]).toMatchObject({ type: 'IAM::PolicyDocument', line: 2, format: 'json' });
+  });
+
+  it('returns an error for malformed JSON, never throws', () => {
+    const r = splitResources('{nope', 'a.json');
+    expect(r.resources).toEqual([]);
+    expect(typeof r.error).toBe('string');
+  });
+
+  it('gives CRLF Terraform the same names and lines as LF', () => {
+    const lf = splitResources(TF, 'a.tf').resources.map(r => [r.name, r.line]);
+    expect(splitResources(TF.replace(/\n/g, '\r\n'), 'a.tf').resources.map(r => [r.name, r.line])).toEqual(lf);
+  });
+});
+
+const res = (format, type, body, value) => ({ name: 'R', type, body, line: 10, format, value });
+
+describe('wildcardPolicy', () => {
+  it('JSON: both, one, or neither; Deny and scoped statements do not count', () => {
+    const doc = s => res('json', 'IAM::PolicyDocument', '', { Statement: s });
+    expect(wildcardPolicy(doc([{ Effect: 'Allow', Action: '*', Resource: '*' }]))).toEqual({ action: true, resource: true, line: 10 });
+    expect(wildcardPolicy(doc([{ Effect: 'Allow', Action: ['s3:*'], Resource: 'arn:x' }]))).toMatchObject({ action: true, resource: false });
+    expect(wildcardPolicy(doc([{ Effect: 'Allow', Action: 's3:GetObject', Resource: '*' }]))).toMatchObject({ action: false, resource: true });
+    expect(wildcardPolicy(doc([{ Effect: 'Deny', Action: '*', Resource: '*' }]))).toBeNull();
+    expect(wildcardPolicy(doc([{ Effect: 'Allow', Action: 'ec2:*', Resource: 'arn:x' }]))).toBeNull();
+    expect(wildcardPolicy(doc([{ Effect: 'Allow', Action: { 'Fn::Sub': '*' }, Resource: { Ref: 'X' } }]))).toBeNull();
+  });
+
+  it('JSON: finds a statement nested in CloudFormation properties', () => {
+    const r = res('json', 'AWS::IAM::Role', '', { Policies: [{ PolicyDocument: { Statement: [{ Effect: 'Allow', Action: '*', Resource: '*' }] } }] });
+    expect(wildcardPolicy(r)).toMatchObject({ action: true, resource: true });
+  });
+
+  it('YAML: wildcard scalar, list, and block-list forms report their own line', () => {
+    const y = 'R:\n  Type: AWS::IAM::Role\n  Action:\n    - "dynamodb:*"\n  Resource: [ "*" ]';
+    expect(wildcardPolicy(res('yaml', 'AWS::IAM::Role', y))).toEqual({ action: true, resource: true, line: 12 });
+  });
+
+  it('YAML: intrinsic tags and Fn:: mappings are not wildcards', () => {
+    const y = 'Action: !Ref A\nResource: !Sub "*"\nAction:\n  Fn::Sub: "*"\nResource:\n  - !GetAtt X.Arn';
+    expect(wildcardPolicy(res('yaml', 'AWS::IAM::Role', y))).toBeNull();
+  });
+
+  it('HCL: actions/resources, commented-out and Deny-only are ignored', () => {
+    expect(wildcardPolicy(res('hcl', 'data.aws_iam_policy_document', 'x {\n  actions = ["bedrock:*"]\n  resources = ["*"]\n}'))).toEqual({ action: true, resource: true, line: 11 });
+    expect(wildcardPolicy(res('hcl', 'aws_iam_policy', '  # actions = ["*"]\n  # resources = ["*"]'))).toBeNull();
+    expect(wildcardPolicy(res('hcl', 'aws_iam_policy', 'effect = "Deny"\nactions = ["*"]'))).toBeNull();
+  });
+
+  it('flags broad managed policies on a SAM function or an attachment', () => {
+    expect(wildcardPolicy(res('yaml', 'AWS::Serverless::Function', 'Policies:\n  - AdministratorAccess'))).toMatchObject({ action: true, resource: true, line: 11 });
+    expect(wildcardPolicy(res('hcl', 'aws_iam_role_policy_attachment', 'policy_arn = "arn:aws:iam::aws:policy/PowerUserAccess"'))).toMatchObject({ action: true });
+    expect(wildcardPolicy(res('yaml', 'AWS::Serverless::Function', 'Policies:\n  - AdministratorAccess-Amplify'))).toBeNull();
+  });
+
+  it('ignores wildcard text in a non-IAM resource', () => {
+    expect(wildcardPolicy(res('yaml', 'AWS::S3::Bucket', 'Action: "*"\nResource: "*"'))).toBeNull();
+  });
+});
+
+// Every regex here reads untrusted repos: hostile shapes must stay linear.
+describe('linear time on hostile input', () => {
+  const big = 50_000;
+  const time = fn => { const t = performance.now(); fn(); return performance.now() - t; };
+  const shapes = {
+    'Action then whitespace': 'Action' + ' '.repeat(big),
+    'Action colon then whitespace': 'Action:' + ' '.repeat(big),
+    'Action bracket then whitespace': 'Action: [' + ' '.repeat(big),
+    'Action dash then whitespace': 'Action: -' + ' '.repeat(big),
+    'repeated Action keys': 'Action: [ '.repeat(big / 10),
+    'Resource then whitespace': 'Resource:' + ' '.repeat(big),
+    'repeated Resource keys': 'Resource: - "'.repeat(big / 10),
+    'whitespace lines': '  \n'.repeat(big / 3),
+    'comment lines': '#'.repeat(big),
+    'many comment lines': '# x\n'.repeat(big / 4),
+    'managed-policy prefix': 'AdministratorAcces '.repeat(big / 19),
+  };
+  for (const [name, body] of Object.entries(shapes)) {
+    it(`wildcardPolicy: ${name}`, () => {
+      expect(time(() => wildcardPolicy(res('yaml', 'AWS::IAM::Role', body)))).toBeLessThan(200);
+    });
+  }
+  const heads = {
+    'resource then spaces': 'resource' + ' '.repeat(big),
+    'unterminated type quote': 'resource "' + 'a'.repeat(big),
+    'repeated heads': 'resource "a" "b" \n'.repeat(big / 18),
+    'repeated nested quotes': 'resource "t" "n" {\n' + 'x = "${"'.repeat(20) + '\n',
+    'deep brace run': 'resource "t" "n" {' + '{'.repeat(big),
+    'many strings': 'resource "t" "n" {\n' + 'a = "x"\n'.repeat(big / 8) + '}',
+    'many heredoc starts': 'resource "t" "n" {\n' + '<<A\n'.repeat(big / 4),
+  };
+  for (const [name, text] of Object.entries(heads)) {
+    it(`splitResources hcl: ${name}`, () => {
+      expect(time(() => splitResources(text, 'a.tf'))).toBeLessThan(200);
+    });
+  }
+  const yamls = {
+    'key lines': 'Resources:\n' + '  a:\n'.repeat(big / 5),
+    'long indent': 'Resources:\n' + ' '.repeat(big) + 'a:\n',
+    'colon spaces': 'Resources:\n  a:' + ' '.repeat(big),
+    'Type spaces': 'Resources:\n  a:\n    Type:' + ' '.repeat(big),
+  };
+  for (const [name, text] of Object.entries(yamls)) {
+    it(`splitResources yaml: ${name}`, () => {
+      expect(time(() => splitResources(text, 'a.yaml'))).toBeLessThan(200);
+    });
+  }
+});
