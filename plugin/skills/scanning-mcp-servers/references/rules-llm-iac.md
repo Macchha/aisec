@@ -16,6 +16,11 @@ never read as a wildcard.
 CDK source (`*.ts`, `*.py` constructs) is not parsed. Run `cdk synth` and scan
 the project again: `cdk.out/*.template.json` is covered.
 
+`serverless.yml` is covered under both `Resources:` and `provider:` (`iam.role.statements`,
+older `iamRoleStatements`), the latter as one resource named `provider.iam`. `iam:*` and
+`sts:*` extend the specified service list (`bedrock`, `lambda`, `s3`, `dynamodb`) because
+they are the privilege-escalation wildcards.
+
 ## IAM_WILDCARD — Agent role grants a wildcard
 
 **What it is** (HIGH when both Action and Resource are wildcards, MED when one is): An IAM policy statement with `Effect: Allow` and `Action` of `*` or a service wildcard (`bedrock:*`, `lambda:*`, `s3:*`, `dynamodb:*`), `Resource: "*"`, or a role that attaches `AdministratorAccess`, `AmazonBedrockFullAccess` or `PowerUserAccess`.
@@ -78,7 +83,7 @@ Resources:
 
 **Detection**: Per resource of an IAM kind (`AWS::IAM::*`, `AWS::Serverless::Function`, `aws_iam_*`, `data.aws_iam_policy_document`). JSON statements are walked; YAML and HCL are matched for `Action`/`actions` and `Resource`/`resources` keys whose value is `*` or a listed service wildcard, in scalar, `[...]` or `- ` list form. Comment lines are ignored, and a body that only denies is skipped. `Action: !Ref X`, `!Sub` and `Fn::` values are intrinsics and never match.
 
-**False positives**: A wildcard in a `Deny` statement mixed with an `Allow` in the same YAML or HCL resource still reads as a wildcard. A list with a wildcard after another element (`["s3:GetObject", "*"]`) is missed in YAML and HCL. Both are limits of slicing without parsing.
+**False positives**: In YAML and HCL, Action and Resource are read from the whole resource, so a wildcard Action in one statement and a wildcard Resource in another still report "both" (HIGH) where JSON, read per statement, would report one. A wildcard in a `Deny` statement mixed with `Allow` statements reads as a wildcard. These are limits of slicing without parsing.
 
 ## ACTION_NO_CONFIRM — Mutating agent action without confirmation
 

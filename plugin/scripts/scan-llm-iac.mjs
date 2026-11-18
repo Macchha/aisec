@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { emptyReport, finding } from './lib/findings.mjs';
-import { splitResources, wildcardPolicy } from './lib/iac.mjs';
+import { splitResources, wildcardPolicy, lineIndex } from './lib/iac.mjs';
 
 /** Rule ids this scanner owns. */
 export const IAC_RULES = ['IAM_WILDCARD', 'ACTION_NO_CONFIRM'];
@@ -35,12 +35,13 @@ function actionNoConfirm(r, file) {
     ...(schema === -1 ? [] : [...r.body.slice(schema).matchAll(NAME_RE)].map(m => [m[1], schema + m.index])),
     ...[...r.body.matchAll(OPERATION_RE)].map(m => [m[1], m.index]),
   ];
+  const lineAt = lineIndex(r.body);
   const out = [];
   const seen = new Set();
   for (const [name, idx] of names) {
     if (!MUTATING_RE.test(name) || seen.has(idx)) continue;
     seen.add(idx);
-    const at = r.body.slice(0, idx).split('\n').length - 1;
+    const at = lineAt(idx) - 1;
     if (CONFIRM_RE.test(lines.slice(Math.max(0, at - WINDOW), at + WINDOW + 1).join('\n'))) continue;
     out.push(finding({
       id: 'ACTION_NO_CONFIRM', severity: 'MED', confidence: confidenceOf(r), file,

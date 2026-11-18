@@ -3,7 +3,7 @@
 // over a slice, which is why their findings carry MED confidence.
 
 /** Line lookup: `at(index)` is the 1-based line of `index`. */
-function lineIndex(text) {
+export function lineIndex(text) {
   const starts = [0];
   for (let k = text.indexOf('\n'); k !== -1; k = text.indexOf('\n', k + 1)) starts.push(k + 1);
   return idx => {
@@ -107,13 +107,25 @@ const YAML_TYPE_RE = /^[ \t]*Type:[ \t]*["']?([\w:.]+)/;
 const indentOf = s => s.length - s.trimStart().length;
 const blank = s => /^[ \t]*(?:#.*)?$/.test(s);
 
+// serverless.yml keeps its role statements under `provider:` (`iam.role.statements`, older `iamRoleStatements`),
+// outside `Resources:`; the block becomes one synthetic IAM resource so the wildcard rule sees it.
+function splitProviderIam(lines) {
+  const at = lines.findIndex(l => /^provider:[ \t]*(?:#.*)?$/.test(l));
+  if (at === -1) return [];
+  let end = at + 1;
+  while (end < lines.length && (blank(lines[end]) || indentOf(lines[end]) > 0)) end++;
+  const body = lines.slice(at, end).join('\n');
+  if (!/\b(?:iam|iamRoleStatements):/.test(body)) return [];
+  return [{ name: 'provider.iam', type: 'Serverless::IAM::Provider', body, line: at + 1, format: 'yaml' }];
+}
+
 // ponytail: the first resource's indent is taken as the children's; flow-style maps are not sliced.
 function splitYaml(text) {
   const lines = text.split('\n').map(l => l.replace(/\r$/, ''));
+  const resources = splitProviderIam(lines);
   const head = lines.findIndex(l => YAML_RESOURCES_RE.test(l));
-  if (head === -1) return [];
+  if (head === -1) return resources;
   const base = indentOf(lines[head]);
-  const resources = [];
   let child = -1, cur = null;
   const close = end => {
     if (!cur) return;
@@ -179,16 +191,69 @@ export function splitResources(text, filePath) {
 }
 
 const IAM_TYPE_RE = /IAM::|Serverless::Function$|^aws_iam_|^data\.aws_iam_policy_document$/;
-const WILD_SERVICE_RE = /^(?:bedrock|lambda|s3|dynamodb):\*$/;
+// iam:* and sts:* extend the spec's service list: they are the privilege-escalation wildcards.
+const WILD_SERVICE_RE = /^(?:bedrock|lambda|s3|dynamodb|iam|sts):\*$/;
 const MANAGED_RE = /\b(?:AdministratorAccess|AmazonBedrockFullAccess|PowerUserAccess)(?![\w-])/;
-// `Action: !Ref X` or an `Fn::` mapping puts something other than a quote or `*` after the key, so no match.
-// Every quantifier is separated from the next by a required character: no backtracking blow-up.
-const ACTION_RE = /\b(?:Action|actions)\s*[:=]\s*(?:\[\s*|-\s*)?["']?(?:\*|(?:bedrock|lambda|s3|dynamodb):\*)["']?(?![\w:/*-])/;
-const RESOURCE_RE = /\b(?:Resource|resources)\s*[:=]\s*(?:\[\s*|-\s*)?["']?\*["']?(?![\w:/*-])/;
+// Keys whose value is walked element by element; the optional quote lets heredoc JSON (`"Action": "*"`) match.
+const ACTION_KEY_RE = /\b(?:Action|actions)["']?\s*[:=]/g;
+const RESOURCE_KEY_RE = /\b(?:Resource|resources)["']?\s*[:=]/g;
+const TOKEN_RE = /^["']?([^"'\s,\]}#]*)/;
+const isWildAction = t => t === '*' || WILD_SERVICE_RE.test(t);
+const isWildResource = t => t === '*';
 const COMMENT_LINE_RE = /^[ \t]*(?:#|\/\/).*$/gm;
-const DENY_RE = /\beffect\s*[:=]\s*["']?Deny/i;
+const DENY_RE = /\beffect["']?\s*[:=]\s*["']?Deny/gi;
+const STATEMENT_RE = /\bstatement\s*\{/g;
 const ALLOW_RE = /\bAllow\b/i;
 const MAX_DEPTH = 50;
+
+// Index of the first `keyRe` key whose value holds a wildcard element, or -1. A value is a scalar, a
+// `[...]` flow list or a `- ` block list; `!Ref`, `!Sub` and `Fn::` values yield no token, so no match.
+// Each key resumes after the list it consumed, so the walk is linear.
+function firstWildcard(body, keyRe, isWild) {
+  keyRe.lastIndex = 0;
+  let closeGone = false;
+  for (let m; (m = keyRe.exec(body));) {
+    let p = keyRe.lastIndex;
+    while (p < body.length && /\s/.test(body[p])) p++;
+    const first = body[p];
+    const elements = []; // [token, index]
+    let end = p;
+    if (first === '[') {
+      const close = closeGone ? -1 : body.indexOf(']', p);
+      if (close === -1) closeGone = true;
+      end = close === -1 ? p + 1 : close;
+      let at = p + 1;
+      for (const part of body.slice(p + 1, end).split(',')) {
+        const lead = part.length - part.trimStart().length;
+        elements.push([TOKEN_RE.exec(part.trimStart())[1], at + lead]);
+        at += part.length + 1;
+      }
+    } else if (first === '-') {
+      for (let ls = body.lastIndexOf('\n', p) + 1; ls < body.length;) {
+        let nl = body.indexOf('\n', ls);
+        if (nl === -1) nl = body.length;
+        let i = ls;
+        while (body[i] === ' ' || body[i] === '\t') i++;
+        if (body[i] !== '-') { if (i < nl) break; ls = nl + 1; continue; }
+        i++;
+        while (body[i] === ' ' || body[i] === '\t') i++;
+        elements.push([TOKEN_RE.exec(body.slice(i, nl))[1], i]);
+        end = nl;
+        ls = nl + 1;
+      }
+    } else {
+      elements.push([TOKEN_RE.exec(body.slice(p, p + 200))[1], p]);
+      end = p + 1;
+    }
+    const hit = elements.find(([t]) => t && isWild(t));
+    if (hit) return m.index;
+    keyRe.lastIndex = Math.max(end, keyRe.lastIndex);
+  }
+  return -1;
+}
+
+const count = (re, s) => [...s.matchAll(re)].length;
+const lineOffset = (body, i) => body.slice(0, i).split('\n').length - 1;
 
 function statements(v, out = [], depth = 0) {
   if (!v || typeof v !== 'object' || depth > MAX_DEPTH) return out;
@@ -212,16 +277,19 @@ export function wildcardPolicy(resource) {
     }
   } else {
     body = body.replace(COMMENT_LINE_RE, m => ' '.repeat(m.length));
-    const a = ACTION_RE.exec(body), r = RESOURCE_RE.exec(body);
-    const denyOnly = DENY_RE.test(body) && !ALLOW_RE.test(body);
-    if ((a || r) && !denyOnly) {
-      const first = Math.min(...[a, r].filter(Boolean).map(m => m.index));
-      hit = { action: !!a, resource: !!r, line: line + body.slice(0, first).split('\n').length - 1 };
+    const a = firstWildcard(body, ACTION_KEY_RE, isWildAction), r = firstWildcard(body, RESOURCE_KEY_RE, isWildResource);
+    // HCL statements default to Allow, so a Deny only cancels when every statement block is one.
+    const blocks = format === 'hcl' ? count(STATEMENT_RE, body) : 0;
+    const denies = count(DENY_RE, body);
+    const denyOnly = blocks > 0 ? denies >= blocks : denies > 0 && !ALLOW_RE.test(body);
+    if ((a !== -1 || r !== -1) && !denyOnly) {
+      const first = Math.min(...[a, r].filter(i => i !== -1));
+      hit = { action: a !== -1, resource: r !== -1, line: line + lineOffset(body, first) };
     }
   }
   if (!hit && MANAGED_RE.test(body)) {
     const m = MANAGED_RE.exec(body);
-    hit = { action: true, resource: true, line: format === 'json' ? line : line + body.slice(0, m.index).split('\n').length - 1 };
+    hit = { action: true, resource: true, line: format === 'json' ? line : line + lineOffset(body, m.index) };
   }
   return hit;
 }

@@ -371,6 +371,20 @@ describe('IaC rules', () => {
 
   it('owns the IaC rule ids', () => expect(LLM_RULES).toEqual(expect.arrayContaining(IAC_IDS)));
 
+  it('a standalone policy whose Statement is an object is discovered as IaC', () => {
+    const d = repo({ 'policy.json': '{"Statement":{"Effect":"Allow","Action":"*","Resource":"*"}}' });
+    expect(discoverLlmFiles(d).iac).toEqual([join(d, 'policy.json')]);
+  });
+
+  it('a 500 KB action group with many mutating names stays fast', async () => {
+    const body = 'resource "aws_bedrockagent_agent_action_group" "g" {\n  function_schema {\n' + '    name = "delete_order"\n'.repeat(20_000) + '  }\n}\n';
+    const d = repo({ 'src/app.py': BEDROCK, 'main.tf': body });
+    const t = performance.now();
+    const r = await scanLlmApp(d);
+    expect(performance.now() - t).toBeLessThan(500);
+    expect(r.findings.filter(f => f.id === 'ACTION_NO_CONFIRM').length).toBe(20_000);
+  });
+
   describe('linear time on hostile action groups', () => {
     const big = 50_000;
     const group = body => 'Resources:\n  G:\n    Type: AWS::Bedrock::AgentActionGroup\n    Properties:\n      FunctionSchema:\n' + body;

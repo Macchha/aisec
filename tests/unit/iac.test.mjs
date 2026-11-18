@@ -74,6 +74,46 @@ describe('splitResources', () => {
 
 const res = (format, type, body, value) => ({ name: 'R', type, body, line: 10, format, value });
 
+const hit = (format, type, body) => wildcardPolicy(res(format, type, body));
+
+describe('wildcardPolicy fix round 1', () => {
+  const tf = body => splitResources(body, 'main.tf').resources.map(r => wildcardPolicy(r));
+  it('reads heredoc JSON policies, compact and pretty-printed', () => {
+    expect(tf('resource "aws_iam_policy" "a" {\n  policy = <<EOF\n{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"}]}\nEOF\n}\n'))
+      .toEqual([{ action: true, resource: true, line: 3 }]);
+    expect(tf('resource "aws_iam_policy" "a" {\n  policy = <<-POLICY\n    {\n      "Statement": [{ "Effect": "Allow", "Action": ["s3:*"], "Resource": ["*"] }]\n    }\n  POLICY\n}\n')[0])
+      .toMatchObject({ action: true, resource: true });
+  });
+
+  it('a Deny statement does not cancel an Allow statement block in HCL', () => {
+    const doc = 'data "aws_iam_policy_document" "d" {\n  statement {\n    actions = ["*"]\n    resources = ["*"]\n  }\n  statement {\n    effect = "Deny"\n    actions = ["iam:*"]\n  }\n}\n';
+    expect(tf(doc)[0]).toMatchObject({ action: true, resource: true });
+    expect(tf('data "aws_iam_policy_document" "d" {\n  statement {\n    effect = "Deny"\n    actions = ["*"]\n  }\n}\n')).toEqual([null]);
+  });
+
+  it('finds a wildcard after a non-wildcard element, flow and block lists, Action and Resource', () => {
+    expect(hit('hcl', 'aws_iam_policy', 'actions = ["s3:GetObject", "s3:*"]')).toMatchObject({ action: true });
+    expect(hit('hcl', 'aws_iam_policy', 'resources = [\n  "arn:a",\n  "*",\n]')).toMatchObject({ resource: true });
+    expect(hit('yaml', 'AWS::IAM::Role', 'Action:\n  - bedrock:InvokeModel\n  - s3:*\nEffect: Allow')).toMatchObject({ action: true, line: 10 });
+    expect(hit('yaml', 'AWS::IAM::Role', 'Resource:\n  - arn:aws:s3:::b\n  - "*"\n')).toMatchObject({ resource: true });
+    expect(hit('yaml', 'AWS::IAM::Role', 'Action:\n  - bedrock:InvokeModel\n  - !Ref X\nName: s3:*')).toBeNull();
+  });
+
+  it('iam:* and sts:* are wildcards', () => {
+    expect(hit('hcl', 'aws_iam_policy', 'actions = ["iam:*"]')).toMatchObject({ action: true });
+    expect(hit('yaml', 'AWS::IAM::Role', 'Action: sts:*')).toMatchObject({ action: true });
+  });
+
+  it('serverless.yml provider.iam statements are a synthetic IAM resource', () => {
+    const y = 'service: x\nprovider:\n  name: aws\n  iam:\n    role:\n      statements:\n        - Effect: Allow\n          Action: \'*\'\n          Resource: \'*\'\nfunctions:\n  f: {}\n';
+    const { resources } = splitResources(y, 'serverless.yml');
+    expect(resources.map(r => [r.name, r.line])).toEqual([['provider.iam', 2]]);
+    expect(wildcardPolicy(resources[0])).toEqual({ action: true, resource: true, line: 8 });
+    const old = splitResources('provider:\n  iamRoleStatements:\n    - Effect: Allow\n      Action: "*"\n', 'serverless.yml').resources;
+    expect(wildcardPolicy(old[0])).toMatchObject({ action: true });
+  });
+});
+
 describe('wildcardPolicy', () => {
   it('JSON: both, one, or neither; Deny and scoped statements do not count', () => {
     const doc = s => res('json', 'IAM::PolicyDocument', '', { Statement: s });
@@ -132,6 +172,12 @@ describe('linear time on hostile input', () => {
     'whitespace lines': '  \n'.repeat(big / 3),
     'comment lines': '#'.repeat(big),
     'many comment lines': '# x\n'.repeat(big / 4),
+    'flow lists without close': 'Action: [ Action: [ '.repeat(big / 22),
+    'nested flow lists one close': 'Action: [ '.repeat(big / 10) + ']',
+    'dash lines': 'Action:\n' + '  - a\n'.repeat(big / 6),
+    'resource dash spaces': 'Resource:\n  -' + ' '.repeat(big),
+    'Effect spaces': 'effect' + ' '.repeat(big),
+    'statement spaces': 'statement' + ' '.repeat(big),
     'managed-policy prefix': 'AdministratorAcces '.repeat(big / 19),
   };
   for (const [name, body] of Object.entries(shapes)) {

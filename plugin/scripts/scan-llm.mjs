@@ -243,7 +243,7 @@ export function discoverLlmFiles(root) {
     if (kind === 'json') {
       // A .json that does not parse is just not a policy, not a gap.
       if (text.includes('"Statement"')) {
-        try { if (Array.isArray(JSON.parse(text.replace(/^\uFEFF/, ''))?.Statement)) out.iac.push(file); } catch { /* not a policy */ }
+        try { const st = JSON.parse(text.replace(/^\uFEFF/, ''))?.Statement; if (Array.isArray(st) || (st && typeof st === 'object')) out.iac.push(file); } catch { /* not a policy */ }
       }
     } else if (kind === 'modelCall') {
       if (IMPORT_RE.test(text)) out.modelCall.push(file);
