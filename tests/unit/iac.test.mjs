@@ -114,6 +114,23 @@ describe('wildcardPolicy fix round 1', () => {
   });
 });
 
+describe('element walk fix round 2', () => {
+  it('a sibling list item after a block list keeps its own Action and Resource', () => {
+    const a = 'Statement:\n  - Effect: Allow\n    Action:\n      - s3:GetObject\n  - Action: "*"\n    Resource: x';
+    expect(hit('yaml', 'AWS::IAM::Role', a)).toMatchObject({ action: true, resource: false });
+    const r = 'Statement:\n  - Effect: Allow\n    Resource:\n      - arn:x\n  - Resource: "*"\n    Action: x';
+    expect(hit('yaml', 'AWS::IAM::Role', r)).toMatchObject({ resource: true, action: false });
+  });
+
+  it('stays linear on a 2 MB single line of dash keys', () => {
+    for (const unit of ['Action: - ', 'Resource: - "', 'Action:\n- ', 'actions = [ ']) {
+      const t = performance.now();
+      wildcardPolicy(res('yaml', 'AWS::IAM::Role', unit.repeat(2_000_000 / unit.length)));
+      expect(performance.now() - t, unit).toBeLessThan(500);
+    }
+  });
+});
+
 describe('wildcardPolicy', () => {
   it('JSON: both, one, or neither; Deny and scoped statements do not count', () => {
     const doc = s => res('json', 'IAM::PolicyDocument', '', { Statement: s });

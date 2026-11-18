@@ -214,7 +214,8 @@ function firstWildcard(body, keyRe, isWild) {
   let closeGone = false;
   for (let m; (m = keyRe.exec(body));) {
     let p = keyRe.lastIndex;
-    while (p < body.length && /\s/.test(body[p])) p++;
+    let lineStart = -1; // start of the line the value begins on, when it begins below the key
+    while (p < body.length && /\s/.test(body[p])) { if (body[p] === '\n') lineStart = p + 1; p++; }
     const first = body[p];
     const elements = []; // [token, index]
     let end = p;
@@ -228,13 +229,17 @@ function firstWildcard(body, keyRe, isWild) {
         elements.push([TOKEN_RE.exec(part.trimStart())[1], at + lead]);
         at += part.length + 1;
       }
-    } else if (first === '-') {
-      for (let ls = body.lastIndexOf('\n', p) + 1; ls < body.length;) {
+    } else if (first === '-' && lineStart !== -1) {
+      // A block list starts on the line after the key; it ends at the first line not a `- ` at the same
+      // indent, so a sibling `- Action:` one level up keeps its own key.
+      const indent = p - lineStart;
+      for (let ls = lineStart; ls < body.length;) {
         let nl = body.indexOf('\n', ls);
         if (nl === -1) nl = body.length;
         let i = ls;
-        while (body[i] === ' ' || body[i] === '\t') i++;
-        if (body[i] !== '-') { if (i < nl) break; ls = nl + 1; continue; }
+        while (i < nl && /[ \t\r]/.test(body[i])) i++;
+        if (i >= nl) { ls = nl + 1; continue; }
+        if (i - ls !== indent || body[i] !== '-') break;
         i++;
         while (body[i] === ' ' || body[i] === '\t') i++;
         elements.push([TOKEN_RE.exec(body.slice(i, nl))[1], i]);
@@ -242,7 +247,7 @@ function firstWildcard(body, keyRe, isWild) {
         ls = nl + 1;
       }
     } else {
-      elements.push([TOKEN_RE.exec(body.slice(p, p + 200))[1], p]);
+      elements.push([TOKEN_RE.exec(body.slice(p, p + 64))[1], p]);
       end = p + 1;
     }
     const hit = elements.find(([t]) => t && isWild(t));
