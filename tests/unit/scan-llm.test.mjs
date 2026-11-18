@@ -280,7 +280,7 @@ describe('PROMPT_SECRET', () => {
     expect(hits[0].message).not.toContain('sk-ant-fakefakefakefakefake1234');
   });
 
-  it('unclosed literals scan in linear time and yield nothing', () => {
+  it('many paired `"""` openings scan in linear time and yield nothing', () => {
     const t = 'system_prompt = """\n'.repeat(20000);
     const t0 = performance.now();
     expect(scanPromptText(t, 'a.py', { literalOnly: true })).toEqual([]);
@@ -298,5 +298,23 @@ describe('PROMPT_SECRET', () => {
     const t0 = performance.now();
     expect(scanPromptText(t, 'a.py', { literalOnly: true })).toEqual([]);
     expect(performance.now() - t0).toBeLessThan(500);
+  });
+
+  it('an annotation followed by long whitespace does not backtrack; params do not read as prompt literals', () => {
+    const t0 = performance.now();
+    expect(scanPromptText('prompt: a' + ' '.repeat(50000) + '(\n', 'a.py', { literalOnly: true })).toEqual([]);
+    expect(performance.now() - t0).toBeLessThan(200);
+    expect(scanPromptText('def run(prompt: str, api_key="sk-ant-fakefakefakefakefake1234"):\n', 'a.py', { literalOnly: true })).toEqual([]);
+    expect(scanPromptText('SYSTEM_PROMPT: str = """sk-ant-fakefakefakefakefake1234"""\n', 'a.py', { literalOnly: true })).toHaveLength(1);
+  });
+
+  it('thousands of literals on one line scan in linear time', () => {
+    const t0 = performance.now();
+    expect(scanPromptText('system_prompt = """a""" '.repeat(20000), 'a.py', { literalOnly: true })).toEqual([]);
+    expect(performance.now() - t0).toBeLessThan(500);
+  });
+
+  it('a two-label hostname is path-like and not a MED secret', () => {
+    expect(scanPromptText('host Zq8xK2mNvB7wR4tYpL3d.example.com\n', 'p.md')).toEqual([]);
   });
 });

@@ -141,7 +141,7 @@ export function scanLlmText(text, filePath) {
   return out;
 }
 
-const PROMPT_IDENT_RE = /\b[A-Za-z_]*(?:system|prompt|instruction)[A-Za-z_]*(?:\s*:\s*[\w\[\], .|]+)?\s*[=:]\s*(?:f?r?['"`]{1,3})/gi;
+const PROMPT_IDENT_RE = /\b[A-Za-z_]*(?:system|prompt|instruction)[A-Za-z_]*(?:\s*:\s*[\w\[\].|]+)?\s*[=:]\s*(?:f?r?['"`]{1,3})/gi;
 const TOKEN_EDGE_RE = /^["'`,;:()[\]{}<>]+|["'`,;:()[\]{}<>]+$/g;
 
 // End index of the string literal whose opening quote run `q` starts at `start`, or -1 if unclosed.
@@ -154,7 +154,7 @@ function literalEnd(text, start, q) {
 }
 
 // Paths, URLs and hostnames are long and high-entropy without being secrets: only a known token shape counts there.
-const PATHISH_RE = /[/\\]|^(?:https?:|file:)|^[\w-]+(?:\.[\w-]+){2,}$/;
+const PATHISH_RE = /[/\\]|^(?:https?:|file:)|^[\w-]+(?:\.[\w-]+)+$/;
 
 function secretIn(token) {
   const pathish = PATHISH_RE.test(token);
@@ -172,7 +172,8 @@ function secretIn(token) {
 /**
  * Secrets in prompt text. Prompt-class files are read whole; for model-call files
  * (`literalOnly`) only string literals assigned to system/prompt/instruction names.
- * Pure: no I/O. ponytail: whitespace tokens only, a key split by spaces is missed.
+ * Pure: no I/O. ponytail: whitespace tokens only, a key split by spaces is missed;
+ * annotations with spaces or commas (`Dict[str, str]`) are not recognised.
  */
 export function scanPromptText(text, filePath, { literalOnly = false } = {}) {
   const out = [];
@@ -191,7 +192,7 @@ export function scanPromptText(text, filePath, { literalOnly = false } = {}) {
   const lang = extname(filePath) === '.py' ? 'py' : 'js';
   const cm = codeMask(text, { lang });
   const unclosed = new Set(); // a quote style with no close at some offset has none later either
-  let upto = 0, line = 1, at = 0; // end of the last literal read; running line count
+  let upto = 0, line = 1, nl = text.indexOf('\n'); // end of the last literal read; running line count, next newline
   for (const m of text.matchAll(PROMPT_IDENT_RE)) {
     if (m.index < upto || cm?.comment[m.index]) continue;
     const q = m[0].match(/['"`]+$/)[0];
@@ -200,8 +201,7 @@ export function scanPromptText(text, filePath, { literalOnly = false } = {}) {
     if (unclosed.has(q)) continue;
     const close = literalEnd(text, open, q);
     if (close < 0) { unclosed.add(q); continue; }
-    for (let i = text.indexOf('\n', at); i >= 0 && i < open; i = text.indexOf('\n', i + 1)) line++;
-    at = open;
+    for (; nl >= 0 && nl < open; nl = text.indexOf('\n', nl + 1)) line++;
     upto = close + q.length;
     scan(text.slice(open + q.length, close), line, true);
   }

@@ -230,13 +230,19 @@ key = os.environ["AWS_ACCESS_KEY_ID"]  # runtime, never in model context
 ```
 
 **Detection**: `scanPromptText` splits each line on whitespace, strips surrounding
-quotes and punctuation (so `api_key: "AKIA...",` is caught), skips tokens under 20
-characters and passes the rest to `classifySecret`. Placeholders such as `${VAR}`,
-`<your-key>` and `YOUR_...` are ignored. In model-call files only the literal that
-opens at a `PROMPT_IDENT_RE` assignment is read, to its closing quote; the line
+quotes and punctuation (so `api_key: "AKIA...",` is caught) and skips tokens under
+20 characters. Each remaining token goes through `secretIn`: `classifySecret` on the
+whole token, and for a path-like token (a `/` or `\`, an `http(s):` or `file:`
+scheme, a dotted hostname) its pieces, split on `/?&=@:#`, are checked for a known
+HIGH token shape only. Placeholders such as `${VAR}`, `<your-key>` and `YOUR_...`
+are ignored. In model-call files only the literal that opens at a `PROMPT_IDENT_RE`
+assignment (optionally type-annotated) is read, to its closing quote; the line
 reported is the opening quote's. Values in messages are always masked.
 
 **False positives**: A `MED` hit may be a hash, ID or example value rather than a
 credential. Paths, URLs and dotted hostnames never fire as high-entropy strings (a
-known token shape inside one, such as `?key=sk-ant-...`, still does). Chat-message dicts (`{"role": "system", "content": "..."}`) are not
-scanned in model-call files; only named assignments are. A key split by spaces, or one written in prose, is not seen.
+known token shape inside one, such as `?key=sk-ant-...`, still does); for the same
+reason a base64-style value containing `/` that only rates `MED` is skipped.
+Chat-message dicts (`{"role": "system", "content": "..."}`) are not scanned in
+model-call files; only named assignments are. A key split by spaces, or one
+written in prose, is not seen.
