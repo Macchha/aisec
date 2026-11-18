@@ -92,7 +92,7 @@ describe('discovery edge cases', () => {
 
 describe('scanLlmApp', () => {
   it('owns the model-call rule ids', () => {
-    expect(LLM_RULES).toEqual(['NO_MAX_TOKENS', 'NO_GUARDRAIL', 'HF_REVISION_UNPINNED', 'REMOTE_CODE_TRUSTED', 'TLS_VERIFY_OFF', 'PROMPT_SECRET', 'IAM_WILDCARD', 'ACTION_NO_CONFIRM']);
+    expect(LLM_RULES).toEqual(['NO_MAX_TOKENS', 'NO_GUARDRAIL', 'HF_REVISION_UNPINNED', 'REMOTE_CODE_TRUSTED', 'TLS_VERIFY_OFF', 'PROMPT_SECRET', 'IAM_WILDCARD', 'ACTION_NO_CONFIRM', 'OPENSEARCH_PUBLIC', 'OPENSEARCH_NO_FGAC', 'OPENSEARCH_NO_ENCRYPTION']);
   });
 
   it('skips with the SDK message on a repo with only Terraform', async () => {
@@ -405,5 +405,110 @@ describe('IaC rules', () => {
         expect(performance.now() - t).toBeLessThan(200);
       });
     }
+  });
+});
+
+describe('OpenSearch rules', () => {
+  const FX = join(process.cwd(), 'tests/fixtures/llm/OPENSEARCH');
+  const OS = ['OPENSEARCH_PUBLIC', 'OPENSEARCH_NO_FGAC', 'OPENSEARCH_NO_ENCRYPTION'];
+  const run = async (files) => (await scanLlmApp(repo({ 'src/app.py': BEDROCK, ...files }))).findings.filter(f => OS.includes(f.id));
+  const fx = async kind => (await scanLlmApp(join(FX, kind))).findings.filter(f => OS.includes(f.id));
+  const tf = body => run({ 'main.tf': body });
+  const yml = body => run({ 'template.yaml': `Resources:\n  D:\n    Type: AWS::OpenSearchService::Domain\n    Properties:\n${body}` });
+  const ids = fs => fs.map(f => f.id).sort();
+
+  it('vulnerable fixtures fire all three ids in each format', async () => {
+    const fs = await fx('vulnerable');
+    const by = f => fs.filter(x => x.file.endsWith(f));
+    for (const f of ['main.tf', 'template.yaml']) {
+      expect(ids(by(f))).toEqual(['OPENSEARCH_NO_ENCRYPTION', 'OPENSEARCH_NO_ENCRYPTION', 'OPENSEARCH_NO_ENCRYPTION', 'OPENSEARCH_NO_FGAC', 'OPENSEARCH_PUBLIC', 'OPENSEARCH_PUBLIC']);
+    }
+    expect(ids(by('vectors.template.json'))).toEqual(['OPENSEARCH_NO_ENCRYPTION', 'OPENSEARCH_NO_ENCRYPTION', 'OPENSEARCH_NO_ENCRYPTION', 'OPENSEARCH_NO_FGAC', 'OPENSEARCH_PUBLIC']);
+    expect(by('vectors.template.json').map(f => f.confidence)).toEqual(Array(5).fill('HIGH'));
+    expect(by('main.tf').every(f => f.confidence === 'MED')).toBe(true);
+    expect(fs.filter(f => f.id === 'OPENSEARCH_PUBLIC').every(f => f.severity === 'HIGH')).toBe(true);
+    const msgs = by('main.tf').filter(f => f.id === 'OPENSEARCH_NO_ENCRYPTION').map(f => f.message).join('|');
+    expect(msgs).toMatch(/encrypt_at_rest\.enabled/); expect(msgs).toMatch(/node_to_node_encryption\.enabled/); expect(msgs).toMatch(/domain_endpoint_options\.enforce_https/);
+  });
+
+  it('safe fixtures stay silent', async () => expect(await fx('safe')).toEqual([]));
+
+  it('an intrinsic Enabled fires NO_FGAC at MED, could not evaluate', async () => {
+    const fs = await fx('intrinsic');
+    expect(fs).toHaveLength(1);
+    expect(fs[0]).toMatchObject({ id: 'OPENSEARCH_NO_FGAC', confidence: 'MED', line: 9 });
+    expect(fs[0].message).toMatch(/could not evaluate/);
+  });
+
+  it('Fn:: objects in JSON and var./local. in HCL are unknown, not absent', async () => {
+    const j = await run({ 'a.template.json': JSON.stringify({ Resources: { D: { Type: 'AWS::OpenSearchService::Domain', Properties: {
+      VPCOptions: {}, AdvancedSecurityOptions: { Enabled: { 'Fn::If': ['P', true, false] } }, EncryptionAtRestOptions: { Enabled: true },
+      NodeToNodeEncryptionOptions: { Enabled: true }, DomainEndpointOptions: { EnforceHTTPS: true } } } } }) });
+    expect(j.map(f => [f.id, f.confidence])).toEqual([['OPENSEARCH_NO_FGAC', 'MED']]);
+    const h = await tf('resource "aws_opensearch_domain" "d" {\n  vpc_options {}\n  advanced_security_options {\n    enabled = var.fgac\n  }\n  encrypt_at_rest {\n    enabled = true\n  }\n  node_to_node_encryption { enabled = true }\n  domain_endpoint_options { enforce_https = true }\n}\n');
+    expect(h.map(f => [f.id, f.confidence, /could not evaluate/.test(f.message)])).toEqual([['OPENSEARCH_NO_FGAC', 'MED', true]]);
+  });
+
+  it('a Condition in the statement restricts; one in a later statement does not', async () => {
+    const pol = cond => `      AccessPolicies:\n        Statement:\n          - Effect: Allow\n            Principal: '*'\n            Action: 'es:*'\n${cond}`;
+    expect((await yml(pol(''))).map(f => f.id)).toContain('OPENSEARCH_PUBLIC');
+    expect((await yml(pol('            Condition:\n              IpAddress: {}\n'))).map(f => f.id)).not.toContain('OPENSEARCH_PUBLIC');
+    const two = pol('') + "          - Effect: Allow\n            Principal: {AWS: '*'}\n            Condition: {}\n";
+    expect((await yml(two)).map(f => f.id)).toContain('OPENSEARCH_PUBLIC');
+  });
+
+  it('a VPC domain with a wildcard principal is not public', async () => {
+    const r = await yml("      VPCOptions:\n        SubnetIds: [s]\n      AccessPolicies:\n        Statement:\n          - Principal: '*'\n");
+    expect(r.map(f => f.id)).not.toContain('OPENSEARCH_PUBLIC');
+  });
+
+  it('an intrinsic access policy fires PUBLIC at MED; a !Sub policy on a VPC domain does not', async () => {
+    const r = await yml('      AccessPolicies: !Sub "${Policy}"\n');
+    expect(r.find(f => f.id === 'OPENSEARCH_PUBLIC')).toMatchObject({ confidence: 'MED' });
+    expect((await tf('resource "aws_opensearch_domain" "d" {\n  access_policies = data.aws_iam_policy_document.p.json\n}\n')).find(f => f.id === 'OPENSEARCH_PUBLIC').message).toMatch(/could not/);
+  });
+
+  it('serverless AllowFromPublic is read from a JSON string and from jsonencode', async () => {
+    const y = await run({ 'template.yaml': "Resources:\n  N:\n    Type: AWS::OpenSearchServerless::SecurityPolicy\n    Properties:\n      Policy: '[{\"AllowFromPublic\":true}]'\n" });
+    expect(y.map(f => f.id)).toEqual(['OPENSEARCH_PUBLIC']);
+    const t = await tf('resource "aws_opensearchserverless_security_policy" "n" {\n  policy = jsonencode([{ AllowFromPublic = true }])\n}\n');
+    expect(t.map(f => [f.id, f.line])).toEqual([['OPENSEARCH_PUBLIC', 2]]);
+    const j = await run({ 'a.template.json': JSON.stringify({ Resources: { N: { Type: 'AWS::OpenSearchServerless::SecurityPolicy', Properties: { Policy: '[{"AllowFromPublic":true}]' } } } }) });
+    expect(j.map(f => [f.id, f.confidence])).toEqual([['OPENSEARCH_PUBLIC', 'HIGH']]);
+  });
+
+  it('YAML option bounded by indent, HCL by braces: a sibling block key does not leak', async () => {
+    const r = await yml('      EncryptionAtRestOptions:\n        KmsKeyId: k\n      NodeToNodeEncryptionOptions:\n        Enabled: true\n');
+    expect(r.filter(f => f.id === 'OPENSEARCH_NO_ENCRYPTION').map(f => f.message).join()).toMatch(/EncryptionAtRestOptions\.Enabled/);
+    const h = await tf('resource "aws_opensearch_domain" "d" {\n  encrypt_at_rest {\n    kms_key_id = "k"\n  }\n  node_to_node_encryption {\n    enabled = true\n  }\n}\n');
+    expect(h.filter(f => f.id === 'OPENSEARCH_NO_ENCRYPTION').map(f => f.message).join()).toMatch(/encrypt_at_rest\.enabled/);
+  });
+
+  describe('linear time', () => {
+    const big = 50_000;
+    const shapes = {
+      'Principal then spaces': () => yml('      AccessPolicies: Principal' + ' '.repeat(big)),
+      'repeated Principal quotes': () => yml('      AccessPolicies: ' + 'Principal:{"AWS":"'.repeat(big / 18)),
+      'Principal spaces then star': () => yml('      AccessPolicies: Principal:' + ' '.repeat(big) + 'x'),
+      'AllowFromPublic spaces': () => run({ 'template.yaml': 'Resources:\n  N:\n    Type: AWS::OpenSearchServerless::SecurityPolicy\n    Properties:\n      P: AllowFromPublic' + ' '.repeat(big) }),
+      'parent key then spaces': () => yml('      EncryptionAtRestOptions:' + ' '.repeat(big)),
+      'Enabled spaces': () => yml('      AdvancedSecurityOptions:\n        Enabled' + ' '.repeat(big)),
+      'many Conditions': () => yml('      AccessPolicies:\n' + "        - Principal: '*'\n".repeat(big / 22)),
+      'hcl block key spaces': () => tf('resource "aws_opensearch_domain" "d" {\n  encrypt_at_rest' + ' '.repeat(big) + '\n}\n'),
+      'hcl many blocks': () => tf('resource "aws_opensearch_domain" "d" {\n' + 'encrypt_at_rest { enabled = true }\n'.repeat(big / 34) + '}\n'),
+    };
+    for (const [name, p] of Object.entries(shapes)) {
+      it(name, async () => {
+        const t = performance.now();
+        await p();
+        expect(performance.now() - t).toBeLessThan(200);
+      });
+    }
+    it('2 MB on one line through the whole path', async () => {
+      const t = performance.now();
+      await yml('      AccessPolicies: ' + 'Principal: x '.repeat(1_900_000 / 13));
+      await tf('resource "aws_opensearch_domain" "d" { ' + 'encrypt_at_rest '.repeat(1_900_000 / 16) + '}\n');
+      expect(performance.now() - t).toBeLessThan(1000);
+    });
   });
 });

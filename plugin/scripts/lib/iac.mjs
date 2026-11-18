@@ -51,7 +51,7 @@ function skipInterp(text, i, depth) {
 const HEREDOC_RE = /<<-?([A-Za-z_]\w*)[ \t]*\r?\n/y;
 
 // Index of the `}` closing the `{` at `open`, or -1. Strings, comments and heredocs are skipped.
-function hclEnd(text, open) {
+export function hclEnd(text, open) {
   let depth = 0;
   for (let i = open; i < text.length;) {
     const c = text[i];
@@ -200,7 +200,7 @@ const RESOURCE_KEY_RE = /\b(?:Resource|resources)["']?\s*[:=]/g;
 const TOKEN_RE = /^["']?([^"'\s,\]}#]*)/;
 const isWildAction = t => t === '*' || WILD_SERVICE_RE.test(t);
 const isWildResource = t => t === '*';
-const COMMENT_LINE_RE = /^[ \t]*(?:#|\/\/).*$/gm;
+export const COMMENT_LINE_RE = /^[ \t]*(?:#|\/\/).*$/gm;
 const DENY_RE = /\beffect["']?\s*[:=]\s*["']?Deny/gi;
 const STATEMENT_RE = /\bstatement\s*\{/g;
 const ALLOW_RE = /\bAllow\b/i;

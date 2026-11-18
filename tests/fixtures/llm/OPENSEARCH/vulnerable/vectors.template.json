@@ -1,0 +1,13 @@
+{
+  "Resources": {
+    "Vectors": {
+      "Type": "AWS::OpenSearchService::Domain",
+      "Properties": {
+        "DomainName": "vectors",
+        "AccessPolicies": {
+          "Statement": [{ "Effect": "Allow", "Principal": { "AWS": "*" }, "Action": "es:*", "Resource": "*" }]
+        }
+      }
+    }
+  }
+}

@@ -19,7 +19,7 @@ export const OWASP_LLM = [
     why: 'IaC and action-group shape are checked; whether a tool *should* exist is a design review' },
   { id: 'LLM07', name: 'System Prompt Leakage', rules: ['PROMPT_SECRET'], status: 'partial',
     why: 'what would hurt if the prompt leaked is checked; whether it leaks is runtime' },
-  { id: 'LLM08', name: 'Vector and Embedding Weaknesses', rules: ['TLS_VERIFY_OFF'], status: 'partial',
+  { id: 'LLM08', name: 'Vector and Embedding Weaknesses', rules: ['TLS_VERIFY_OFF', 'OPENSEARCH_PUBLIC', 'OPENSEARCH_NO_FGAC', 'OPENSEARCH_NO_ENCRYPTION'], status: 'checked',
     why: 'client TLS and IaC posture are checked; retrieval tenant isolation is APP016 under /aisec-review' },
   { id: 'LLM09', name: 'Misinformation', rules: [], status: 'not-assessed',
     why: 'needs a golden Q&A set and a grounding eval (Bedrock evaluations, Guardrails contextual grounding)' },

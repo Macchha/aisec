@@ -1,0 +1,18 @@
+Resources:
+  Vectors:
+    Type: AWS::OpenSearchService::Domain
+    Properties:
+      DomainName: vectors
+      AccessPolicies:
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: '*'
+            Action: 'es:*'
+            Resource: '*'
+  Net:
+    Type: AWS::OpenSearchServerless::SecurityPolicy
+    Properties:
+      Name: net
+      Type: network
+      Policy: '[{"Rules":[{"ResourceType":"collection","Resource":["collection/docs"]}],"AllowFromPublic":true}]'

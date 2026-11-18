@@ -1,0 +1,21 @@
+Resources:
+  Vectors:
+    Type: AWS::OpenSearchService::Domain
+    Properties:
+      DomainName: vectors
+      VPCOptions:
+        SubnetIds: [subnet-1]
+      AdvancedSecurityOptions:
+        Enabled: true
+      EncryptionAtRestOptions:
+        Enabled: true
+      NodeToNodeEncryptionOptions:
+        Enabled: true
+      DomainEndpointOptions:
+        EnforceHTTPS: true
+  Net:
+    Type: AWS::OpenSearchServerless::SecurityPolicy
+    Properties:
+      Name: net
+      Type: network
+      Policy: '[{"Rules":[],"AllowFromPublic":false,"SourceVPCEs":["vpce-1"]}]'

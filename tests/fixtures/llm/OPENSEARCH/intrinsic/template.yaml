@@ -1,0 +1,15 @@
+Resources:
+  Vectors:
+    Type: AWS::OpenSearchService::Domain
+    Properties:
+      DomainName: vectors
+      VPCOptions:
+        SubnetIds: [subnet-1]
+      AdvancedSecurityOptions:
+        Enabled: !If [IsProd, true, false]
+      EncryptionAtRestOptions:
+        Enabled: true
+      NodeToNodeEncryptionOptions:
+        Enabled: true
+      DomainEndpointOptions:
+        EnforceHTTPS: true

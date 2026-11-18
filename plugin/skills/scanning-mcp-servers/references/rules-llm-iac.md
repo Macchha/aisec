@@ -1,6 +1,6 @@
-# LLM infrastructure rules (IAM_WILDCARD, ACTION_NO_CONFIRM)
+# LLM infrastructure rules (IAM_WILDCARD, ACTION_NO_CONFIRM, OPENSEARCH_*)
 
-These two rules are implemented deterministically in `scripts/scan-llm-iac.mjs`
+These rules are implemented deterministically in `scripts/scan-llm-iac.mjs`
 over the IaC files `scan-llm.mjs` finds: Terraform (`*.tf`), CloudFormation and
 SAM (`template.yaml`, `serverless.yml`, `*.template.json`) and standalone IAM
 policy JSON. They run only when the project also uses a recognised LLM SDK. The
@@ -144,3 +144,150 @@ Resources:
 **Detection**: Function names are read from `Name`/`name` keys inside `FunctionSchema`/`function_schema`, and from `operationId` in an inline OpenAPI payload. Each name matching the mutating prefixes fires unless `RequireConfirmation`/`require_confirmation` set to `ENABLED` appears within ten lines either side.
 
 **False positives**: A confirmation setting for a neighbouring function inside the ten-line window suppresses the finding. A mutating-sounding name that only reads (`run_report`) fires; whether a tool should exist at all is a design review, not this rule.
+
+## OPENSEARCH_PUBLIC — Vector store reachable from the internet
+
+**What it is** (HIGH): An `AWS::OpenSearchService::Domain` / `aws_opensearch_domain` with no `VPCOptions`/`vpc_options` whose access policy allows `Principal` `*` (or `{AWS: '*'}`) with no `Condition` in that statement, or an `AWS::OpenSearchServerless::SecurityPolicy` / `aws_opensearchserverless_security_policy` whose body contains `AllowFromPublic: true`.
+
+**Why it matters**: A public OpenSearch endpoint with a wildcard principal is a vector database anyone can query or overwrite. Reading it leaks the embedded documents; writing to it plants text the RAG pipeline later feeds to the model.
+
+**Vulnerable example**:
+
+```yaml
+Resources:
+  Vectors:
+    Type: AWS::OpenSearchService::Domain
+    Properties:
+      AccessPolicies:
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: '*'
+            Action: 'es:*'
+```
+
+```hcl
+resource "aws_opensearchserverless_security_policy" "net" {
+  type   = "network"
+  policy = jsonencode([{ AllowFromPublic = true }])
+}
+```
+
+**Safe example**:
+
+```yaml
+Resources:
+  Vectors:
+    Type: AWS::OpenSearchService::Domain
+    Properties:
+      VPCOptions:
+        SubnetIds: [subnet-1]
+```
+
+```hcl
+resource "aws_opensearchserverless_security_policy" "net" {
+  type   = "network"
+  policy = jsonencode([{ AllowFromPublic = false, SourceVPCEs = ["vpce-1"] }])
+}
+```
+
+**Detection**: JSON is read from the parsed value (HIGH); YAML and HCL from resource text (MED). A statement is the text from one wildcard `Principal` to the next; any `Condition` key in it restricts. Serverless policies are read both as JSON-in-a-string and as `jsonencode`. An access policy or network policy built by an intrinsic (`!Sub`, `Fn::Join`, `var.x`, `data....json`) cannot be read: the rule fires at MED with `(value is an intrinsic; could not evaluate)`.
+
+**False positives**: A `Condition` written before its `Principal` in YAML or HCL is not seen, so the statement fires. A separate `aws_opensearch_domain_policy` resource is not read.
+
+## OPENSEARCH_NO_FGAC — Fine-grained access control off
+
+**What it is** (MED): A domain without `AdvancedSecurityOptions.Enabled: true` (Terraform `advanced_security_options { enabled = true }`).
+
+**Why it matters**: Without fine-grained access control the domain policy is the only gate: any principal it admits can read every index. RAG apps that serve several tenants from one domain have no per-index or per-document boundary left.
+
+**Vulnerable example**:
+
+```yaml
+Resources:
+  Vectors:
+    Type: AWS::OpenSearchService::Domain
+    Properties:
+      DomainName: vectors
+```
+
+```hcl
+resource "aws_opensearch_domain" "vectors" {
+  domain_name = "vectors"
+}
+```
+
+**Safe example**:
+
+```yaml
+Resources:
+  Vectors:
+    Type: AWS::OpenSearchService::Domain
+    Properties:
+      AdvancedSecurityOptions:
+        Enabled: true
+```
+
+```hcl
+resource "aws_opensearch_domain" "vectors" {
+  advanced_security_options {
+    enabled = true
+  }
+}
+```
+
+**Detection**: The `Enabled`/`enabled` key is looked up inside the option's own block (indent-bounded in YAML, brace-bounded in HCL). A value that is an intrinsic (`!If`, `Fn::If`, `var.x`) fires at MED with `(value is an intrinsic; could not evaluate)`: it is never read as present and never as absent at HIGH.
+
+**False positives**: A domain whose option is set through a module variable or a `Fn::` expression that resolves to true fires at MED. A domain fronted by another access layer may accept the risk.
+
+## OPENSEARCH_NO_ENCRYPTION — Encryption option missing
+
+**What it is** (MED, one finding per missing option): A domain without `EncryptionAtRestOptions.Enabled`, `NodeToNodeEncryptionOptions.Enabled` or `DomainEndpointOptions.EnforceHTTPS` set to true (Terraform: `encrypt_at_rest.enabled`, `node_to_node_encryption.enabled`, `domain_endpoint_options.enforce_https`). The message names the option.
+
+**Why it matters**: The domain stores your documents as embeddings and as source text. Without these options the data sits unencrypted on disk, moves in clear between nodes, and clients may talk to it over plain HTTP.
+
+**Vulnerable example**:
+
+```yaml
+Resources:
+  Vectors:
+    Type: AWS::OpenSearchService::Domain
+    Properties:
+      EncryptionAtRestOptions:
+        KmsKeyId: alias/vectors
+```
+
+```hcl
+resource "aws_opensearch_domain" "vectors" {
+  encrypt_at_rest {
+    kms_key_id = "alias/vectors"
+  }
+}
+```
+
+**Safe example**:
+
+```yaml
+Resources:
+  Vectors:
+    Type: AWS::OpenSearchService::Domain
+    Properties:
+      EncryptionAtRestOptions:
+        Enabled: true
+      NodeToNodeEncryptionOptions:
+        Enabled: true
+      DomainEndpointOptions:
+        EnforceHTTPS: true
+```
+
+```hcl
+resource "aws_opensearch_domain" "vectors" {
+  encrypt_at_rest           { enabled = true }
+  node_to_node_encryption   { enabled = true }
+  domain_endpoint_options   { enforce_https = true }
+}
+```
+
+**Detection**: Same block-bounded lookup as `OPENSEARCH_NO_FGAC`; JSON is read from the parsed value (HIGH), YAML and HCL from text (MED). An intrinsic value fires at MED with `(value is an intrinsic; could not evaluate)`.
+
+**False positives**: Terraform's provider may default `enforce_https` to true on newer versions; the rule still asks for it to be explicit. Options set through a `dynamic` block are not seen.

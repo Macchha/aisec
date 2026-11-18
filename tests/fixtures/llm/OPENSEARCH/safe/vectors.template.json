@@ -1,0 +1,17 @@
+{
+  "Resources": {
+    "Vectors": {
+      "Type": "AWS::OpenSearchService::Domain",
+      "Properties": {
+        "DomainName": "vectors",
+        "AccessPolicies": {
+          "Statement": [{ "Effect": "Allow", "Principal": { "AWS": "*" }, "Action": "es:*", "Resource": "*", "Condition": { "IpAddress": { "aws:SourceIp": "10.0.0.0/8" } } }]
+        },
+        "AdvancedSecurityOptions": { "Enabled": true },
+        "EncryptionAtRestOptions": { "Enabled": true },
+        "NodeToNodeEncryptionOptions": { "Enabled": true },
+        "DomainEndpointOptions": { "EnforceHTTPS": true }
+      }
+    }
+  }
+}
