@@ -237,4 +237,5 @@ opens at a `PROMPT_IDENT_RE` assignment is read, to its closing quote; the line
 reported is the opening quote's. Values in messages are always masked.
 
 **False positives**: A `MED` hit may be a hash, ID or example value rather than a
-credential. A key split by spaces, or one written in prose, is not seen.
+credential. Paths, URLs and dotted hostnames never fire as high-entropy strings (a
+known token shape inside one, such as `?key=sk-ant-...`, still does). A key split by spaces, or one written in prose, is not seen.

@@ -271,4 +271,19 @@ describe('PROMPT_SECRET', () => {
     const t = '# SYSTEM_PROMPT = "sk-ant-fakefakefakefakefake1234"\n';
     expect(scanPromptText(t, 'a.py', { literalOnly: true })).toEqual([]);
   });
+
+  it('paths and URLs are not high-entropy secrets; a token shape inside a URL still fires', () => {
+    expect(scanPromptText('see /usr/local/lib/python3.11/site-packages/foo_bar\n', 'p.md')).toEqual([]);
+    expect(scanPromptText('system_path = "/usr/lib/python3.11/site-packages/Zq8xK2mNvB7wR4tY"\n', 'a.py', { literalOnly: true })).toEqual([]);
+    const hits = scanPromptText('call https://host.example.com/x?key=sk-ant-fakefakefakefakefake1234\n', 'p.md');
+    expect(hits).toHaveLength(1);
+    expect(hits[0].message).not.toContain('sk-ant-fakefakefakefakefake1234');
+  });
+
+  it('unclosed literals scan in linear time and yield nothing', () => {
+    const t = 'system_prompt = """\n'.repeat(20000);
+    const t0 = performance.now();
+    expect(scanPromptText(t, 'a.py', { literalOnly: true })).toEqual([]);
+    expect(performance.now() - t0).toBeLessThan(500);
+  });
 });

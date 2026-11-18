@@ -153,6 +153,22 @@ function literalEnd(text, start, q) {
   return -1;
 }
 
+// Paths, URLs and hostnames are long and high-entropy without being secrets: only a known token shape counts there.
+const PATHISH_RE = /[/\\]|^(?:https?:|file:)|^[\w-]+(?:\.[\w-]+){2,}$/;
+
+function secretIn(token) {
+  const pathish = PATHISH_RE.test(token);
+  const whole = classifySecret(token);
+  if (whole && !(pathish && whole.confidence === 'MED')) return whole;
+  if (!pathish) return null;
+  // `https://user:AKIA...@host`, `?key=sk-ant-...`: look at the pieces for an exact token shape.
+  for (const part of token.split(/[/\\?&=@:#]/)) {
+    const hit = part.length >= 20 && classifySecret(part);
+    if (hit && hit.confidence === 'HIGH') return hit;
+  }
+  return null;
+}
+
 /**
  * Secrets in prompt text. Prompt-class files are read whole; for model-call files
  * (`literalOnly`) only string literals assigned to system/prompt/instruction names.
@@ -163,7 +179,7 @@ export function scanPromptText(text, filePath, { literalOnly = false } = {}) {
   const scan = (body, firstLine, fixed = false) => body.split('\n').forEach((ln, i) => {
     for (const raw of ln.split(/\s+/)) {
       const token = raw.replace(TOKEN_EDGE_RE, '');
-      const hit = token.length >= 20 && classifySecret(token);
+      const hit = token.length >= 20 && secretIn(token);
       if (hit) out.push(finding({
         id: 'PROMPT_SECRET', severity: 'HIGH', confidence: hit.confidence, file: filePath, line: fixed ? firstLine : firstLine + i,
         message: `prompt contains a ${hit.what} in plaintext (${maskValue(token)})`,
@@ -174,14 +190,20 @@ export function scanPromptText(text, filePath, { literalOnly = false } = {}) {
   if (!literalOnly) { scan(text, 1); return out; }
   const lang = extname(filePath) === '.py' ? 'py' : 'js';
   const cm = codeMask(text, { lang });
+  const unclosed = new Set(); // a quote style with no close at some offset has none later either
+  let upto = 0, line = 1, at = 0; // end of the last literal read; running line count
   for (const m of text.matchAll(PROMPT_IDENT_RE)) {
-    if (cm?.comment[m.index]) continue;
+    if (m.index < upto || cm?.comment[m.index]) continue;
     const q = m[0].match(/['"`]+$/)[0];
     if (q.length === 2) continue; // empty string
     const open = m.index + m[0].length - q.length;
+    if (unclosed.has(q)) continue;
     const close = literalEnd(text, open, q);
-    if (close < 0) continue;
-    scan(text.slice(open + q.length, close), lineAt(text, open), true);
+    if (close < 0) { unclosed.add(q); continue; }
+    for (let i = text.indexOf('\n', at); i >= 0 && i < open; i = text.indexOf('\n', i + 1)) line++;
+    at = open;
+    upto = close + q.length;
+    scan(text.slice(open + q.length, close), line, true);
   }
   return out;
 }
