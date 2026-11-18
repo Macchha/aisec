@@ -3,7 +3,7 @@ import { readFileSync, statSync, existsSync } from 'node:fs';
 import { join, extname, basename, relative, sep } from 'node:path';
 import { isMainModule } from './lib/cli.mjs';
 import { emptyReport, sortFindings, finding } from './lib/findings.mjs';
-import { hasOversizedLine, callSpans } from './lib/callspan.mjs';
+import { hasOversizedLine, callSpans, codeMask } from './lib/callspan.mjs';
 import { walkFiles } from './lib/walk.mjs';
 
 /** Rule ids this scanner owns. */
@@ -29,50 +29,62 @@ const OTHER_CALL_RE = /\b(?:messages\.create|chat\.completions\.create|completio
 const MODEL_CALL_RE = new RegExp(`${BEDROCK_CALL_RE.source}|${OTHER_CALL_RE.source}`);
 const MAX_TOKENS_RE = /\b(?:max_tokens|maxTokens|max_new_tokens|max_completion_tokens)\b/;
 const GUARDRAIL_RE = /\b(?:guardrailIdentifier|guardrailConfig|guardrail_identifier|guardrailConfiguration|guardrail_config)\b/;
-const FROM_PRETRAINED_RE = /\b(?:from_pretrained|pipeline)\b/;
+const FROM_PRETRAINED_RE = /\bfrom_pretrained\b/;
+// `pipeline` is also Redis and others; it is a model load only when its first argument is a string.
+const PIPELINE_RE = /\bpipeline\b/;
+const STRING_FIRST_ARG_RE = /^\(\s*['"]/;
 // Any revision string is accepted (a tag is weaker than a hash but still a choice); only absence fires.
 // `:` as well as `=` so the transformers.js options object `{ revision: 'main' }` counts.
 const REVISION_RE = /\brevision\s*[=:]\s*['"][^'"]+['"]/;
 const LOCAL_MODEL_RE = /^\(\s*['"][./~]/;
-const REMOTE_CODE_RE = /\btrust_remote_code\s*(?:=\s*True|:\s*true)\b/;
-const TLS_OFF_RE = /\bverify_certs\s*=\s*False\b|\brejectUnauthorized\s*:\s*false\b|\bverify\s*=\s*False\b|\bssl\s*:\s*\{[^}]*rejectUnauthorized\s*:\s*false/;
+const REMOTE_CODE_RE = /\btrust_remote_code\s*(?:=\s*True|:\s*true)\b/g;
+// The optional quote after the key lets a dict/JSON-style `{"verify_certs": False}` count.
+const TLS_OFF_RE = /\b(?:verify_certs|verify)['"]?\s*[=:]\s*False\b|\brejectUnauthorized['"]?\s*:\s*false\b/g;
 const OPENSEARCH_HTTP_RE = /['"]http:\/\/(?!localhost|127\.0\.0\.1|\[::1\])[^'"]*['"]/;
 const OPENSEARCH_IMPORT_RE = /\bopensearchpy\b|@opensearch-project\/opensearch/;
 const OPENSEARCH_CALL_RE = /\b(?:OpenSearch|AsyncOpenSearch|Client)\b/;
-// A call whose whole argument is `params` or `**params`, or whose body is a variable.
-const BARE_ARG_RE = /^\(\s*\*{0,2}\s*([A-Za-z_]\w*)\s*\)$/;
-const BODY_ARG_RE = /\bbody\s*[=:]\s*([A-Za-z_]\w*)\s*[,)}]/;
+// Names a span's value is built from: `(params)`, `**opts`, `...opts`, `body=body`, `inferenceConfig=cfg`.
+const IDENT_ARG_RE = /(?:[=:]|\*\*|\.\.\.|\()\s*([A-Za-z_$][\w$]*)\s*(?=[,)\n\r}]|$)/g;
+const NOT_A_NAME = new Set(['True', 'False', 'None', 'true', 'false', 'null', 'undefined']);
+const DEFINITION_RE = /\b(?:def|function)\s+/;
 
 /**
- * Is `re` set where the call's argument variable is built? Looks for `<ident> =|:` and the
- * pattern within 40 lines after. null: the argument is not an identifier, so no resolution applies.
+ * Where do the names a call's arguments come from say `re`? Only definitions before the call
+ * count (a later one cannot be its argument), and the window ends at the call.
+ * true: some name's definition sets it. false: names exist but none does. null: fully literal.
  * ponytail: one hop, same file; a variable assembled elsewhere reads as unresolved (MED).
  */
-function resolvedInFile(text, spanText, re) {
-  const ident = (BARE_ARG_RE.exec(spanText) ?? BODY_ARG_RE.exec(spanText))?.[1];
-  if (!ident) return null;
-  for (const m of text.matchAll(new RegExp(`\\b${ident}\\s*[=:]`, 'g'))) {
-    const window = text.slice(m.index).split('\n', 41).join('\n');
-    if (re.test(window)) return true;
+function resolvedInFile(lines, span, re) {
+  const names = [...span.text.matchAll(IDENT_ARG_RE)].map(m => m[1]).filter(n => !NOT_A_NAME.has(n));
+  if (names.length === 0) return null;
+  const before = lines.slice(0, span.line - 1);
+  for (const name of names) {
+    const def = new RegExp(`\\b${name.replace(/\$/g, '\\$')}\\s*(?:=(?!=)|:)`);
+    for (let i = 0; i < before.length; i++) {
+      if (def.test(before[i]) && re.test(before.slice(i, i + 41).join('\n'))) return true;
+    }
   }
   return false;
 }
 
-// 1-based line of `index` inside a span that starts on `startLine`.
-const spanLine = (span, index) => span.line + (span.text.slice(0, index).match(/\n/g)?.length ?? 0);
+// 1-based line of `index` in `text`, or inside a span that starts on `startLine`.
+const lineAt = (text, index) => text.slice(0, index).split('\n').length;
 
 /** Model-call rules over one file's text. Pure: no I/O. */
 export function scanLlmText(text, filePath) {
   const lang = extname(filePath) === '.py' ? 'py' : 'js';
   const out = [];
+  const lines = text.split('\n');
   const spansOf = re => callSpans(text, re, { lang }).spans;
   const add = (id, severity, line, message, hint, confidence = 'HIGH') =>
     out.push(finding({ id, severity, confidence, file: filePath, line, message, hint }));
+  const defRe = new RegExp(`${DEFINITION_RE.source}(?:${MODEL_CALL_RE.source})\\s*\\(`);
 
   // Absence is read only from a complete span; an unclosed one is a truncated file.
+  // A `def converse(` / `function converse(` is a definition, not a call.
   const missing = (span, re) => {
-    if (!span.complete || re.test(span.text)) return null;
-    const resolved = resolvedInFile(text, span.text, re);
+    if (!span.complete || re.test(span.text) || defRe.test(lines[span.line - 1] ?? '')) return null;
+    const resolved = resolvedInFile(lines, span, re);
     if (resolved === true) return null;
     return resolved === false ? 'MED' : 'HIGH';
   };
@@ -87,29 +99,42 @@ export function scanLlmText(text, filePath) {
     if (noGuard) add('NO_GUARDRAIL', 'WARN', span.line, 'Bedrock call carries no guardrail',
       'Pass guardrailIdentifier/guardrailVersion (invoke_model) or guardrailConfig (converse) so input and output are filtered', noGuard);
   }
-  for (const span of spansOf(FROM_PRETRAINED_RE)) {
+  const loads = [...spansOf(FROM_PRETRAINED_RE), ...spansOf(PIPELINE_RE).filter(s => STRING_FIRST_ARG_RE.test(s.text))];
+  for (const span of loads) {
     if (span.complete && !REVISION_RE.test(span.text) && !LOCAL_MODEL_RE.test(span.text))
       add('HF_REVISION_UNPINNED', 'MED', span.line, 'Hugging Face model loaded without a pinned revision',
         'Pass revision="<commit sha>" so a changed upstream repo cannot swap the weights under you');
-    const m = REMOTE_CODE_RE.exec(span.text);
-    if (m) add('REMOTE_CODE_TRUSTED', 'HIGH', spanLine(span, m.index), 'trust_remote_code is enabled',
-      'Remove trust_remote_code, or pin a reviewed revision: the repo\'s Python runs in your process on load');
   }
-  const tlsLines = new Set();
-  const tls = (line, message) => {
-    if (tlsLines.has(line)) return;
-    tlsLines.add(line);
-    add('TLS_VERIFY_OFF', 'HIGH', line, message,
-      'Keep certificate verification on; trust a private CA with ca_certs / ca instead of disabling the check');
-  };
-  for (const span of spansOf(/[A-Za-z_$][\w$.]*/)) {
-    const m = TLS_OFF_RE.exec(span.text);
-    if (m) tls(spanLine(span, m.index), 'TLS certificate verification is disabled');
-  }
-  if (OPENSEARCH_IMPORT_RE.test(text)) {
-    for (const span of spansOf(OPENSEARCH_CALL_RE)) {
-      const m = OPENSEARCH_HTTP_RE.exec(span.text);
-      if (m) tls(spanLine(span, m.index), 'OpenSearch client connects over plaintext http to a remote host');
+
+  // These two are read from the whole file, outside comments (and strings, except a quoted dict key).
+  const mask = codeMask(text, { lang });
+  if (mask) {
+    const lineHits = (re, ok) => {
+      const seen = new Set();
+      for (const m of text.matchAll(re)) {
+        const i = m.index;
+        if (mask.comment[i] || (mask.skip[i] && !(ok && ok(m)))) continue;
+        seen.add(lineAt(text, i));
+      }
+      return [...seen];
+    };
+    for (const line of lineHits(REMOTE_CODE_RE))
+      add('REMOTE_CODE_TRUSTED', 'HIGH', line, 'trust_remote_code is enabled',
+        'Remove trust_remote_code, or pin a reviewed revision: the repo\'s Python runs in your process on load');
+    const tlsLines = new Set(lineHits(TLS_OFF_RE, m => /^\w+['"]/.test(m[0])));
+    for (const line of tlsLines)
+      add('TLS_VERIFY_OFF', 'HIGH', line, 'TLS certificate verification is disabled',
+        'Keep certificate verification on; trust a private CA with ca_certs / ca instead of disabling the check');
+    if (OPENSEARCH_IMPORT_RE.test(text)) {
+      for (const span of spansOf(OPENSEARCH_CALL_RE)) {
+        const m = OPENSEARCH_HTTP_RE.exec(span.text);
+        const line = m && span.line + (span.text.slice(0, m.index).match(/\n/g)?.length ?? 0);
+        if (m && !tlsLines.has(line)) {
+          tlsLines.add(line);
+          add('TLS_VERIFY_OFF', 'HIGH', line, 'OpenSearch client connects over plaintext http to a remote host',
+            'Use https and keep certificate verification on; trust a private CA with ca_certs / ca');
+        }
+      }
     }
   }
   return out;

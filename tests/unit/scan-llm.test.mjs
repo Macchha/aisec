@@ -189,3 +189,55 @@ describe('model-call rules', () => {
     expect((await scanLlmApp(d)).findings.map(f => f.id)).toContain('NO_MAX_TOKENS');
   });
 });
+
+describe('model-call rules, fix round 1', () => {
+  const run = (t, f = 'a.py') => scanLlmText(t, f);
+  const find = (fs, id) => fs.find(x => x.id === id);
+  const BR = 'import boto3\n';
+
+  it('r.pipeline() is not a Hugging Face load; pipeline("task", ...) is', () => {
+    expect(run(BR + 'p = r.pipeline()\n').map(f => f.id)).not.toContain('HF_REVISION_UNPINNED');
+    expect(run("from transformers import pipeline\np = pipeline('fill-mask', model='x')\n").map(f => f.id)).toContain('HF_REVISION_UNPINNED');
+  });
+
+  it('a spread or identifier-valued kwarg makes the finding MED, not HIGH', () => {
+    for (const call of ["c.converse(modelId='m', **opts)", "c.converse(modelId='m', inferenceConfig=cfg)"]) {
+      const fs = run(BR + call + '\n');
+      expect(find(fs, 'NO_MAX_TOKENS').confidence).toBe('MED');
+      expect(find(fs, 'NO_GUARDRAIL').confidence).toBe('MED');
+    }
+    const js = run("const r = client.converse({ modelId: 'm', ...opts });\n", 'a.ts');
+    expect(find(js, 'NO_MAX_TOKENS').confidence).toBe('MED');
+    expect(find(js, 'NO_GUARDRAIL').confidence).toBe('MED');
+  });
+
+  it('body=ident does not resolve against its own call or a later unrelated max_tokens', () => {
+    const fs = run(BR + "c.invoke_model(body=body)\nm.messages.create(max_tokens=5)\n");
+    expect(fs.find(f => f.id === 'NO_MAX_TOKENS' && f.line === 2)).toMatchObject({ confidence: 'MED' });
+    expect(fs.find(f => f.id === 'NO_GUARDRAIL')).toMatchObject({ confidence: 'MED' });
+  });
+
+  it('body=ident resolves to a definition before the call', () => {
+    const fs = run(BR + "body = json.dumps({'max_tokens': 5})\nc.invoke_model(body=body)\n");
+    expect(fs.map(f => f.id)).not.toContain('NO_MAX_TOKENS');
+  });
+
+  it('TLS off is found through a variable, a dict key, and not in a comment', () => {
+    expect(run("import https from 'https';\nimport OpenAI from 'openai';\nconst o = { rejectUnauthorized: false };\nnew https.Agent(o);\n", 'a.ts')
+      .map(f => f.id)).toContain('TLS_VERIFY_OFF');
+    const py = run('from opensearchpy import OpenSearch\ncfg = {"verify_certs": False}\nOpenSearch(**cfg)\n');
+    expect(find(py, 'TLS_VERIFY_OFF').line).toBe(2);
+    expect(run('from opensearchpy import OpenSearch\n# verify_certs=False\nx = "verify=False"\n').map(f => f.id)).not.toContain('TLS_VERIFY_OFF');
+  });
+
+  it('a def or function definition is not a call, a wrapper call still is', () => {
+    expect(run(BR + 'def converse(self, msg):\n    pass\n').map(f => f.id)).toEqual([]);
+    expect(run("import OpenAI from 'openai';\nfunction converse(msg) {}\n", 'a.ts').map(f => f.id)).toEqual([]);
+    expect(run(BR + 'self.converse(msg)\n').map(f => f.id)).toContain('NO_MAX_TOKENS');
+  });
+
+  it('trust_remote_code in a comment inside the call does not fire', () => {
+    const t = "from transformers import AutoModel\nAutoModel.from_pretrained('o/m', revision='abc1234',\n    # trust_remote_code=True\n)\n";
+    expect(run(t).map(f => f.id)).not.toContain('REMOTE_CODE_TRUSTED');
+  });
+});

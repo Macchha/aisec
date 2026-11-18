@@ -51,7 +51,8 @@ span (truncated file) is never read as absence.
 **False positives**: A cap can be enforced where this rule cannot see it. A
 Bedrock **inference profile**, a gateway, or a wrapper function can apply the
 limit, and then the call site legitimately carries no `maxTokens`. Verify the
-profile or wrapper before dismissing; if the cap lives there, say so in the
+profile or wrapper before dismissing; a wrapper *call* such as `self.converse()` still
+fires, while a `def converse(` / `function converse(` definition does not; if the cap lives there, say so in the
 report rather than adding a redundant argument. A variable assembled in another
 module also reads as unresolved (`MED`).
 
@@ -93,12 +94,14 @@ guardrail is a posture choice, not a defect.
 **False positives**: `messages.create` and `chat.completions.create` are **not**
 Bedrock calls and never fire this rule; the Anthropic and OpenAI APIs have no
 guardrail parameter. A guardrail applied by a separate `apply_guardrail` call,
-or attached at the agent or gateway, is invisible here.
+or attached at the agent or gateway, is invisible here. A wrapper call such as
+`self.converse()` still fires; a `def converse(` / `function converse(` definition does not.
 
 ## HF_REVISION_UNPINNED — Hugging Face model loaded without a revision
 
 **What it is** (MED): `from_pretrained(...)` or `pipeline(...)` with no
-`revision=` argument (`revision:` in a JS options object).
+`revision=` argument (`revision:` in a JS options object). `from_pretrained` and string-first
+`pipeline('task', ...)` calls are read.
 
 **Why it matters**: Without a revision the call tracks the repository's default
 branch. Whoever controls that repo, or compromises their account, can change the
@@ -124,7 +127,8 @@ strongest, a tag is weaker but is still a deliberate choice.
 **False positives**: A first argument that is a local path (starting `.`, `/` or
 `~`) has no remote revision and is skipped. A revision passed through a variable
 (`revision=REV`) is not seen as a literal and fires; pin it inline or accept the
-finding. `pipeline` is also a name in non-Hugging Face libraries.
+finding. `pipeline(...)` counts only when its first argument is a string literal, so Redis
+`r.pipeline()` is ignored.
 
 ## REMOTE_CODE_TRUSTED — trust_remote_code enabled
 
@@ -148,9 +152,8 @@ model = AutoModel.from_pretrained("org/embedder", trust_remote_code=True)
 model = AutoModel.from_pretrained("org/embedder", revision="0123456789abcdef")
 ```
 
-**Detection**: `REMOTE_CODE_RE` inside a `from_pretrained` / `pipeline` span.
-Because only call arguments are read, the flag named in a comment or string does
-not fire.
+**Detection**: `REMOTE_CODE_RE` anywhere in the file outside comments and strings, so
+a flag named in a comment (even inside a multi-line call) does not fire.
 
 **False positives**: A reviewed, hash-pinned repo you control is a defensible use
 of the flag; the finding stays, since the decision belongs in the report. A
@@ -180,14 +183,17 @@ client = OpenSearch(hosts=["https://search.internal:9200"],
                     verify_certs=True, ca_certs="/etc/ssl/corp-ca.pem")
 ```
 
-**Detection**: `TLS_OFF_RE` over the arguments of any call in a model-call file,
-one finding per line. `OPENSEARCH_HTTP_RE` (an `http://` host that is not
-localhost, 127.0.0.1 or `[::1]`) applies **only to files whose SDK import was an
-OpenSearch client** (`opensearchpy`, `@opensearch-project/opensearch`) and only
-inside `OpenSearch` / `Client` calls, so ordinary `http://` URLs elsewhere do not
-fire.
+**Detection**: `TLS_OFF_RE` over the **whole file**, not only call arguments, so a
+setting built in a variable (`const o = { rejectUnauthorized: false }`, or
+`cfg = {"verify_certs": False}` passed as `**cfg`) is found. Matches inside comments
+and strings are ignored, except a quoted dict or JSON key. One finding per line.
+`OPENSEARCH_HTTP_RE` (an `http://` host that is not localhost, 127.0.0.1 or `[::1]`)
+applies **only to files whose SDK import was an OpenSearch client** (`opensearchpy`,
+`@opensearch-project/opensearch`) and only inside `OpenSearch` / `Client` calls, so
+ordinary `http://` URLs elsewhere do not fire.
 
 **False positives**: Disabling verification against a throwaway local container
 is common in tests; the rule cannot tell a test file from production, so scope
 by path in the report. `verify=False` is a generic keyword and may belong to a
-non-TLS API in the same file.
+non-TLS API in the same file, and because the whole file is read it can sit on a
+setting that is never passed to a client.

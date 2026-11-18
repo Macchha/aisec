@@ -41,6 +41,16 @@ export function callSpans(text, nameRe, { lang = 'js' } = {}) {
   return { spans, oversized: false };
 }
 
+/**
+ * Per-character masks: `skip[i]` is 1 inside a string or comment, `comment[i]` inside a comment only.
+ * null when a line is oversized (nothing is lexed, as with callSpans).
+ */
+export function codeMask(text, { lang = 'js' } = {}) {
+  if (hasOversizedLine(text)) return null;
+  const { skip, comment } = lex(text, lang);
+  return { skip, comment };
+}
+
 function lineOf(starts, idx) {
   let lo = 0, hi = starts.length - 1;
   while (lo < hi) {
@@ -56,11 +66,13 @@ function lineOf(starts, idx) {
 function lex(text, lang) {
   const n = text.length;
   const skip = new Uint8Array(n);
+  const comment = new Uint8Array(n);
   const close = new Map();
   const parens = [];
   const exprs = []; // js template `${` resume points: brace depth at entry
   let braces = 0;
   const mark = (a, b) => skip.fill(1, a, Math.min(b, n));
+  const markComment = (a, b) => { mark(a, b); comment.fill(1, a, Math.min(b, n)); };
   const py = lang === 'py';
 
   // Skip a quoted string opened at i with delimiter q; returns index after it.
@@ -101,12 +113,12 @@ function lex(text, lang) {
     } else if (py ? c === '#' : c === '/' && text[i + 1] === '/') {
       const nl = text.indexOf('\n', i);
       const e = nl === -1 ? n : nl;
-      mark(i, e); i = e;
+      markComment(i, e); i = e;
     } else if (!py && c === '/' && text[i + 1] === '*') {
       const e = text.indexOf('*/', i + 2);
       const stop = e === -1 ? n : e + 2;
-      mark(i, stop); i = stop;
+      markComment(i, stop); i = stop;
     } else i++;
   }
-  return { skip, close };
+  return { skip, comment, close };
 }
