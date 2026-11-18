@@ -286,4 +286,10 @@ describe('PROMPT_SECRET', () => {
     expect(scanPromptText(t, 'a.py', { literalOnly: true })).toEqual([]);
     expect(performance.now() - t0).toBeLessThan(500);
   });
+
+  it('a type-annotated prompt assignment fires; a non-string annotated one does not', () => {
+    const run = t => scanPromptText(t, 'a.py', { literalOnly: true });
+    expect(run('SYSTEM_PROMPT: str = """key sk-ant-fakefakefakefakefake1234"""\n')).toHaveLength(1);
+    expect(run('prompt_count: int = 5\n')).toEqual([]);
+  });
 });

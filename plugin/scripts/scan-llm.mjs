@@ -141,7 +141,7 @@ export function scanLlmText(text, filePath) {
   return out;
 }
 
-const PROMPT_IDENT_RE = /\b[A-Za-z_]*(?:system|prompt|instruction)[A-Za-z_]*\s*[=:]\s*(?:f?r?['"`]{1,3})/gi;
+const PROMPT_IDENT_RE = /\b[A-Za-z_]*(?:system|prompt|instruction)[A-Za-z_]*(?:\s*:\s*[\w\[\], .|]+)?\s*[=:]\s*(?:f?r?['"`]{1,3})/gi;
 const TOKEN_EDGE_RE = /^["'`,;:()[\]{}<>]+|["'`,;:()[\]{}<>]+$/g;
 
 // End index of the string literal whose opening quote run `q` starts at `start`, or -1 if unclosed.
