@@ -292,4 +292,11 @@ describe('PROMPT_SECRET', () => {
     expect(run('SYSTEM_PROMPT: str = """key sk-ant-fakefakefakefakefake1234"""\n')).toHaveLength(1);
     expect(run('prompt_count: int = 5\n')).toEqual([]);
   });
+
+  it('an odd number of `"""` openings leaves the last unclosed: linear, no findings, no throw', () => {
+    const t = 'system_prompt = """\n'.repeat(20001);
+    const t0 = performance.now();
+    expect(scanPromptText(t, 'a.py', { literalOnly: true })).toEqual([]);
+    expect(performance.now() - t0).toBeLessThan(500);
+  });
 });
