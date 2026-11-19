@@ -1,0 +1,31 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Resources:
+  AgentRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Policies:
+        - PolicyName: agent
+          PolicyDocument:
+            Statement:
+              - Effect: Allow
+                Action: '*'
+                Resource: '*'
+  OrdersGroup:
+    Type: AWS::Bedrock::AgentActionGroup
+    Properties:
+      ActionGroupName: orders
+      FunctionSchema:
+        Functions:
+          - Name: delete_order
+            Description: Delete an order
+  Vectors:
+    Type: AWS::OpenSearchService::Domain
+    Properties:
+      DomainName: vectors
+      AccessPolicies:
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: '*'
+            Action: 'es:*'
+            Resource: '*'

@@ -5,6 +5,9 @@ import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
+import Ajv from 'ajv';
+import addFormats from 'ajv-formats';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const BIN = join(ROOT, 'bin', 'aisec.mjs');
@@ -111,5 +114,32 @@ describe('help and version', () => {
     const r = run('version');
     expect(r.status).toBe(0);
     expect(r.stdout.trim()).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+});
+
+describe('llm/rag-app end to end', () => {
+  const RAG = join(ROOT, 'tests', 'fixtures', 'llm', 'rag-app');
+  const IDS = ['NO_MAX_TOKENS', 'NO_GUARDRAIL', 'HF_REVISION_UNPINNED', 'REMOTE_CODE_TRUSTED', 'TLS_VERIFY_OFF',
+    'PROMPT_SECRET', 'IAM_WILDCARD', 'ACTION_NO_CONFIRM', 'OPENSEARCH_PUBLIC', 'OPENSEARCH_NO_FGAC',
+    'OPENSEARCH_NO_ENCRYPTION'];
+
+  it('text output: exit 1, coverage table, no raw token', () => {
+    const r = run('scan', RAG, '--offline', '--format', 'text');
+    expect(r.status).toBe(1);
+    expect(r.stdout).toMatch(/OWASP LLM Top 10 coverage/);
+    expect(r.stdout).toMatch(/LLM01/);
+    expect(r.stdout).toMatch(/LLM10/);
+    expect(r.stdout).not.toContain('AKIAABCDEFGHIJKLMNOP');
+  });
+
+  it('sarif output validates and tags every rule owasp-llm/', () => {
+    const ajv = new Ajv({ strict: false, allErrors: true });
+    addFormats(ajv);
+    const validate = ajv.compile(JSON.parse(readFileSync(join(ROOT, 'tests/fixtures/sarif-schema-2.1.0.json'), 'utf8')));
+    const doc = JSON.parse(run('scan', RAG, '--offline', '--format', 'sarif').stdout);
+    expect(validate(doc), ajv.errorsText(validate.errors)).toBe(true);
+    const rules = doc.runs[0].tool.driver.rules.filter(x => IDS.includes(x.id));
+    expect(rules.map(x => x.id).sort()).toEqual([...IDS].sort());
+    for (const x of rules) expect(x.properties.tags.some(t => t.startsWith('owasp-llm/')), x.id).toBe(true);
   });
 });

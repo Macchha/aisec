@@ -61,3 +61,38 @@ describe('clean fixture', () => {
     expect(scanUnicode(fixture('clean-server', 'src')).findings).toEqual([]);
   });
 });
+
+describe('llm/rag-app fixture', async () => {
+  const { scanAll } = await import('../../plugin/scripts/scan-all.mjs');
+  const { OWASP_LLM } = await import('../../plugin/scripts/lib/owasp.mjs');
+  const r = await scanAll(fixture('llm', 'rag-app'), { offline: true });
+  const count = (id) => r.findings.filter(f => f.id === id).length;
+
+  it('fires each deterministic rule once', () => {
+    for (const id of ['NO_MAX_TOKENS', 'NO_GUARDRAIL', 'HF_REVISION_UNPINNED', 'REMOTE_CODE_TRUSTED',
+      'TLS_VERIFY_OFF', 'PROMPT_SECRET', 'IAM_WILDCARD', 'ACTION_NO_CONFIRM', 'OPENSEARCH_PUBLIC',
+      'OPENSEARCH_NO_FGAC']) expect(count(id), id).toBe(1);
+    expect(count('OPENSEARCH_NO_ENCRYPTION')).toBe(3);
+  });
+
+  it('never leaks the raw token', () => {
+    for (const f of r.findings) expect(JSON.stringify(f)).not.toContain('AKIAABCDEFGHIJKLMNOP');
+  });
+
+  it('reports all ten coverage rows', () => {
+    const row = (id) => r.coverage.find(c => c.id === id);
+    expect(r.coverage).toHaveLength(10);
+    for (const id of ['LLM01', 'LLM04', 'LLM09']) {
+      expect(row(id).status).toBe('not-assessed');
+      expect(row(id).why).toBe(OWASP_LLM.find(o => o.id === id).why);
+    }
+    expect(row('LLM05').status).toBe('not-assessed');
+    expect(row('LLM05').why).toMatch(/\/aisec-review/);
+    const notRun = { LLM02: 'APP015', LLM03: 'VULN_KNOWN', LLM06: 'EXEC_SERVER', LLM07: 'APP017', LLM08: 'APP016', LLM10: 'APP018' };
+    for (const [id, rule] of Object.entries(notRun)) {
+      expect(row(id).status, id).toBe('partial');
+      expect(row(id).why, id).toMatch(/^only /);
+      expect(row(id).why, id).toContain(rule);
+    }
+  });
+});

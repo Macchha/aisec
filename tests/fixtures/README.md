@@ -41,3 +41,8 @@ GHSA-w48q-cv73-mx4w, GHSA-345p-7cg4-v4c7 and GHSA-8r9q-7v3j-jr4g.
 The credential in `vulnerable-server/.mcp.json` is not a real key. It is a
 patently fake literal chosen to match the `SECRET_INLINE` detector so the rule
 has something to fire on. Never replace it with a real value.
+
+`llm/rag-app/` is a deliberately vulnerable Bedrock + OpenSearch RAG service that
+triggers every deterministic LLM rule once (`OPENSEARCH_NO_ENCRYPTION` three
+times). It is end-to-end coverage for the OWASP pack, never run or installed.
+The `AKIA...` token in its prompt is fake.
