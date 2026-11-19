@@ -201,7 +201,7 @@ function statementSpans(text) {
       }
       STATEMENT_KEY_RE.lastIndex = q;
     } else if (c === '\n' || c === '\r') {
-      let ls = text.indexOf('\n', p) + 1, base = -1, start = -1;
+      let ls = text.indexOf('\n', p) + 1, base = -1, start = -1, mapping = null;
       const push = end => { if (start !== -1) spans.push([start, end]); start = -1; };
       for (; ls > 0 && ls < text.length;) {
         let nl = text.indexOf('\n', ls);
@@ -212,8 +212,9 @@ function statementSpans(text) {
           if (base === -1) base = i - ls;
           const ind = i - ls;
           if (ind < base) break;
-          if (ind === base && text[i] === '-') { push(ls); start = ls; }
-          else if (ind === base && start === -1) start = ls; // a mapping, not a list
+          if (mapping === null) mapping = text[i] !== '-'; // one statement written as a mapping, not a list
+          if (mapping) { if (start === -1) start = ls; }
+          else if (ind === base && text[i] === '-') { push(ls); start = ls; }
           else if (ind === base) break;
         }
         ls = nl + 1;
@@ -260,7 +261,7 @@ const hasVpc = (r, clean) => r.format === 'json' ? r.value?.VPCOptions != null :
 // Serverless network policies, domains, and (in the same .tf file) separate domain-policy resources.
 function opensearchPublic(r, file, ctx) {
   if (DOMAIN_POLICY_RE.test(r.type)) {
-    const domain = ctx?.domains.get(/\baws_(?:opensearch|elasticsearch)_domain\.[\w-]+/.exec(r.body)?.[0]);
+    const domain = ctx?.domains.get(/\baws_(?:opensearch|elasticsearch)_domain\.[\w-]+/.exec(stripComments(r.body))?.[0]);
     if (!domain || hasVpc(domain, stripComments(domain.body))) return [];
     const o = openPolicy(r, stripComments(r.body));
     return o ? [publicFinding(r, file, `${r.name} (policy for domain ${domain.name}) allows Principal * with no Condition and the domain is outside a VPC`, OPEN_HINT, o.unknown, 0)] : [];

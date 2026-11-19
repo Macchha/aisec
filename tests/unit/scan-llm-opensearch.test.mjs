@@ -137,6 +137,16 @@ describe('OpenSearch rules', () => {
       expect(pub(await stmts("          - Effect: Allow\n            Condition: {}\n            Principal: '*'\n"))).toBe(false);
       expect(pub(await jsonDomain([{ Effect: 'Allow', Condition: {}, Principal: { AWS: ['*'] } }]))).toBe(false);
     });
+    it('a single-mapping Statement (no dash) is read', async () => {
+      const m = extra => yml(OK + `      AccessPolicies:\n        Statement:\n          Effect: Allow\n          Principal: '*'\n${extra}`);
+      expect((await m('')).find(f => f.id === 'OPENSEARCH_PUBLIC')).toMatchObject({ confidence: 'MED' });
+      expect(pub(await m('          Condition: {}\n'))).toBe(false);
+    });
+    it('a domain_policy link in a comment is ignored', async () => {
+      const open = 'jsonencode({ Statement = [{ Effect = "Allow", Principal = "*" }] })';
+      const r = await tf(`resource "aws_opensearch_domain" "a" {\n  vpc_options {}\n}\nresource "aws_opensearch_domain" "v" {\n}\nresource "aws_opensearch_domain_policy" "p" {\n  # copied from aws_opensearch_domain.a\n  domain_name = aws_opensearch_domain.v.domain_name\n  access_policies = ${open}\n}\n`);
+      expect(r.find(f => f.id === 'OPENSEARCH_PUBLIC').message).toMatch(/domain v/);
+    });
     it('Deny does not fire; a comment saying condition does not restrict', async () => {
       expect(pub(await stmts("          - Effect: Deny\n            Principal: '*'\n"))).toBe(false);
       expect(pub(await jsonDomain([{ Effect: 'Deny', Principal: '*' }]))).toBe(false);
