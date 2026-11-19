@@ -219,7 +219,7 @@ of sensitive information disclosure and system prompt leakage.
 
 ```python
 SYSTEM_PROMPT = """You are a deploy bot.
-Authenticate with AKIAABCDEFGHIJKLMNOP when calling AWS."""
+Authenticate with AKIAFAKEFAKEFAKEFAKE when calling AWS."""
 ```
 
 **Safe example**:

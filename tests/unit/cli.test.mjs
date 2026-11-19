@@ -129,7 +129,7 @@ describe('llm/rag-app end to end', () => {
     expect(r.stdout).toMatch(/OWASP LLM Top 10 coverage/);
     expect(r.stdout).toMatch(/LLM01/);
     expect(r.stdout).toMatch(/LLM10/);
-    expect(r.stdout).not.toContain('AKIAABCDEFGHIJKLMNOP');
+    expect(r.stdout).not.toContain('AKIAFAKEFAKEFAKEFAKE');
   });
 
   it('sarif output validates and tags every rule owasp-llm/', () => {
@@ -138,8 +138,9 @@ describe('llm/rag-app end to end', () => {
     const validate = ajv.compile(JSON.parse(readFileSync(join(ROOT, 'tests/fixtures/sarif-schema-2.1.0.json'), 'utf8')));
     const doc = JSON.parse(run('scan', RAG, '--offline', '--format', 'sarif').stdout);
     expect(validate(doc), ajv.errorsText(validate.errors)).toBe(true);
+    expect(JSON.stringify(doc)).not.toContain('AKIAFAKEFAKEFAKEFAKE');
     const rules = doc.runs[0].tool.driver.rules.filter(x => IDS.includes(x.id));
     expect(rules.map(x => x.id).sort()).toEqual([...IDS].sort());
-    for (const x of rules) expect(x.properties.tags.some(t => t.startsWith('owasp-llm/')), x.id).toBe(true);
+    for (const x of rules) expect((x.properties?.tags ?? []).some(t => t.startsWith('owasp-llm/')), x.id).toBe(true);
   });
 });

@@ -259,7 +259,7 @@ describe('PROMPT_SECRET', () => {
     ]);
     expect(r.scanned.some(f => f.endsWith('prompts/system.md'))).toBe(true);
     for (const f of r.findings) {
-      expect(f.message).not.toContain('AKIAABCDEFGHIJKLMNOP');
+      expect(f.message).not.toContain('AKIAFAKEFAKEFAKEFAKE');
       expect(f.message).not.toContain('sk-ant-fakefakefakefakefake1234');
     }
   });

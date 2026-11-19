@@ -76,7 +76,7 @@ describe('llm/rag-app fixture', async () => {
   });
 
   it('never leaks the raw token', () => {
-    for (const f of r.findings) expect(JSON.stringify(f)).not.toContain('AKIAABCDEFGHIJKLMNOP');
+    for (const f of r.findings) expect(JSON.stringify(f)).not.toContain('AKIAFAKEFAKEFAKEFAKE');
   });
 
   it('reports all ten coverage rows', () => {
