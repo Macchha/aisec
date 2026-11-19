@@ -30,6 +30,7 @@ describe('command', () => {
     expect(fm).toMatch(/allowed-tools:/);
     expect(fm).toMatch(/Bash/);
     expect(fm).toMatch(/Read/);
+    for (const s of ['scan-config', 'scan-unicode', 'scan-lockfile', 'scan-llm']) expect(fm).toContain(`${s}.mjs`);
   });
 
   it('delegates to the skill rather than restating the methodology', () => {

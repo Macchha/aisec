@@ -106,6 +106,15 @@ app.post('/ask', authenticate, async (req, res) => {
 });
 ```
 
+The same flaw hides in *which index, namespace or knowledge base* is queried,
+not only in a filter clause:
+
+```python
+hits = opensearch.search(index=f"docs-{body.tenant_id}", body=q)   # index chosen by client
+res = pinecone_index.query(vector=v, namespace=req.body.tenant, top_k=5)
+kb = bedrock_agent_runtime.retrieve(knowledgeBaseId=body.kb_id, retrievalQuery=rq)
+```
+
 **Safe example**:
 
 ```python
@@ -122,6 +131,9 @@ def ask(body: Ask, claims=Depends(verified_claims)):   # signature, issuer, audi
             "filter": {"equals": {"key": "tenant_id", "value": tenant}},
         }},
     )
+    hits = opensearch.search(index="docs", body={
+        "query": {"bool": {"filter": [{"term": {"tenant_id": tenant}}]}},
+    })
 ```
 
 ```ts
@@ -135,13 +147,15 @@ app.post('/ask', verifyJwt, async (req, res) => {
 **Detection**: Find every retrieval call: Bedrock `retrieve` and
 `retrieve_and_generate`, OpenSearch `search`/`knn` queries, vector-store
 `similarity_search(..., filter=...)`, `as_retriever(search_kwargs={"filter": ...})`.
-For each, find where the tenant or scope value in the filter comes from and
-follow it back. A **filter that is present but built from a request field is a
+For each, find where the tenant or scope value comes from and follow it back.
+That value is not only the filter: the **index name** (`index=f"docs-{t}"`), the
+vector-store **namespace** or **collection**, and the `knowledgeBaseId` select
+the data too, and each must come from the verified identity. A **filter that is present but built from a request field is a
 finding, not a mitigation**: its existence must not lower severity, and "there
 is a tenant filter" is never a reason to dismiss. Request fields include a
 Pydantic or zod body field, query and path parameters, client-set headers
 (`X-Tenant-ID`), a tool-call argument the model fills in, and a model-output
-value (see the source paragraph). Verified sources are validated token claims
+value (see `rules-app-sinks.md` for the model-output sources). Verified sources are validated token claims
 and server-side session state. Also flag a retrieval call with no filter at all
 on an index that holds more than one tenant's data, at `confidence: MED`.
 Report `confidence: HIGH` when the request field flows directly into the
@@ -152,10 +166,15 @@ when you cannot see where the value originates.
 session the server created, is fine. A tenant looked up server-side from the
 authenticated user id (`db.tenant_for(user.id)`) is fine. A client field that is
 *compared against* the verified claim and rejected on mismatch is fine, as long
-as the filter then uses the claim. A single-tenant deployment with one index per
-customer and no shared data has nothing to separate. A client-chosen filter on a
-non-security dimension (document type, date range) layered on top of a
-claim-derived tenant filter is fine. Decoding a JWT without verifying its
+as the filter then uses the claim. A single-tenant deployment, or one index, namespace or
+knowledge base per customer, has nothing to separate **only if the selection of
+that index, namespace or KB id also comes from the verified identity**; a
+per-tenant index named from a request field is the same finding. A client-chosen
+filter on a non-security dimension (document type, date range) is fine only when
+it is ANDed with the claim-derived tenant clause and cannot override it. A
+`{**tenant_filter, **body.filter}` merge, or a client-supplied `orAll` or raw
+filter object, lets the client replace or widen the tenant clause and is a
+finding. Decoding a JWT without verifying its
 signature is not verification; a claim from an unverified decode is a request
 field.
 
@@ -243,11 +262,11 @@ while True:                                    # nothing ends this but the model
 ```
 
 ```ts
-const executor = new AgentExecutor({ agent, tools, maxIterations: undefined });
 let turn = await client.messages.create(req);
-while (turn.stop_reason === 'tool_use') {      // no counter, no budget, no deadline
+while (turn.stop_reason === 'tool_use') {      // hand-written loop: no counter, budget or deadline
   turn = await client.messages.create(next(turn));
 }
+const graph = app.withConfig({ recursionLimit: 1_000_000_000 });   // nominal bound, effectively none
 ```
 
 **Safe example**:
@@ -276,8 +295,14 @@ for (let i = 0; i < 8 && turn.stop_reason === 'tool_use'; i++) {
 execution. It is a finding when none of the three bounds is present: an
 iteration cap, a cumulative token or cost budget, a timeout or deadline. One
 bound is enough to clear the finding. Check library defaults: LangChain
-`AgentExecutor` defaults to `max_iterations=15`, so only an explicit `None` or
-`-1` is unbounded; LangGraph `recursion_limit` likewise. Per-call `maxTokens`
+`AgentExecutor` defaults to `max_iterations=15` (Python and JS), so leaving it
+unset is bounded and only an explicit `None` or a huge value is not; LangGraph
+`recursion_limit` likewise. A nominal or effectively infinite bound (`10**9`,
+`Infinity`, `1_000_000_000`) does not count. Also cover Bedrock Agents
+return-of-control loops (re-calling `InvokeAgent` with
+`returnControlInvocationResults` until the agent stops asking), and frameworks
+whose cap is a parameter you must check was set sanely: OpenAI Agents SDK
+`max_turns`, CrewAI `max_iter`, AutoGen `max_turns`. Per-call `maxTokens`
 (`NO_MAX_TOKENS`, decided by the script) bounds one call, not the loop, and does
 not satisfy this rule. Report `confidence: HIGH` for a bare `while True`, `MED`
 when a bound might be applied by a caller or gateway you could not see.

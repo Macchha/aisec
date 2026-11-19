@@ -2,6 +2,7 @@ import { describe, it, expect, afterAll } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { discoverLlmFiles, scanLlmApp, scanLlmText, scanPromptText, LLM_RULES } from '../../plugin/scripts/scan-llm.mjs';
 
 const roots = [];
@@ -405,5 +406,21 @@ describe('IaC rules', () => {
         expect(performance.now() - t).toBeLessThan(200);
       });
     }
+  });
+});
+
+describe('scan-llm.mjs CLI', () => {
+  it('prints the JSON report for a project dir and exits 0', () => {
+    const d = repo({ 'app.py': BEDROCK + "c.converse(modelId='m', messages=[])\n" });
+    const r = spawnSync(process.execPath, ['plugin/scripts/scan-llm.mjs', d], { encoding: 'utf8' });
+    expect(r.status).toBe(0);
+    const out = JSON.parse(r.stdout);
+    expect(out).toHaveProperty('findings');
+    expect(out).toHaveProperty('skipped');
+  });
+
+  it('exits 2 with usage when no path is given', () => {
+    const r = spawnSync(process.execPath, ['plugin/scripts/scan-llm.mjs'], { encoding: 'utf8' });
+    expect(r.status).toBe(2);
   });
 });

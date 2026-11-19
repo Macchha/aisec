@@ -19,7 +19,7 @@ server is safe.
 
 ## Install
 
-**As a Claude Code plugin** — the full tool, all 37 project rules (plus 4
+**As a Claude Code plugin** — the full tool, all 57 project rules (plus 4
 container rules that only `aisec inventory` runs):
 
 ```

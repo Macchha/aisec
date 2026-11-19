@@ -165,11 +165,28 @@ target.write_text(text)
 ```
 
 ```ts
-const root = await fs.realpath(EXPORT_DIR);
-const target = path.resolve(root, name);
-if (!target.startsWith(root + path.sep)) throw new Error('path escapes root');
-await fs.writeFile(target, body);
+import { realpathSync } from 'node:fs';
+import { resolve, relative, dirname, basename, isAbsolute } from 'node:path';
+
+const REAL_ROOT = realpathSync(EXPORT_DIR);
+
+function containedPath(candidate: string): string {
+  // `resolve` alone is lexical: a symlink inside the root pointing outside it
+  // still "resolves" under the root. realpath the deepest existing ancestor so
+  // this also works for a file being created, then re-attach the leaf.
+  const lexical = resolve(REAL_ROOT, candidate);
+  const real = resolve(realpathSync(dirname(lexical)), basename(lexical));
+  const rel = relative(REAL_ROOT, real);
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) throw new Error('path escapes root');
+  return real;
+}
+await fs.writeFile(containedPath(name), body);
 ```
+
+The TypeScript check is still time-of-check-to-time-of-use racy: someone with
+write access inside the root can swap a component for a symlink between the
+check and the write. Closing that needs an `O_NOFOLLOW` open; say so rather than
+presenting resolve-and-compare as complete, as MCP012 does.
 
 **Detection**: Same sinks as MCP012; see `rules-dataflow.md`. Trace the
 model-output sources (including parsed tool-call arguments and agent file-tool
@@ -210,7 +227,10 @@ await fetch(target, { method: 'POST', body: JSON.stringify(summary) });
 parsed = urlparse(url)
 if parsed.scheme != "https" or parsed.hostname not in ALLOWED_HOSTS:
     raise ValueError("host not allowed")
-page = requests.get(url, timeout=10, allow_redirects=False).text
+# rebuild from the parsed parts so what is fetched is what was checked
+safe_url = f"https://{parsed.hostname}{parsed.path}"
+page = requests.get(safe_url, params=parse_qsl(parsed.query), timeout=10,
+                    allow_redirects=False).text
 ```
 
 ```ts

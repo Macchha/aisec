@@ -109,6 +109,13 @@ Classify into:
 - **Agent config** — `.mcp.json`, `claude_desktop_config.json`, `mcp.json`, or a
   VS Code `settings.json` with an `mcp` key.
 - **Dependency manifests** — `package.json`, `pyproject.toml`, and any lockfile.
+- **LLM application** — `Grep` with `output_mode: files_with_matches` for the SDK
+  imports `scan-llm.mjs` discovers: Bedrock runtime clients
+  (`bedrock-runtime`, `bedrock-agent-runtime`, `@aws-sdk/client-bedrock-runtime`),
+  `openai`, `anthropic` / `@anthropic-ai/sdk`, `langchain`, `llama_index` /
+  `llamaindex`, `transformers`, and OpenSearch clients (`opensearchpy`,
+  `@opensearch-project/opensearch`). Also IaC: `*.tf`, `*.template.json`,
+  `template.yaml`.
 
 State what you found. If nothing classifies, say so and stop — an empty
 classification is an error, not a clean result.
@@ -122,6 +129,7 @@ before hostile content can reach you. Use `${CLAUDE_PLUGIN_ROOT}` to locate them
 node "${CLAUDE_PLUGIN_ROOT}/scripts/scan-config.mjs" <path-to-config>
 node "${CLAUDE_PLUGIN_ROOT}/scripts/scan-unicode.mjs" <path-to-source-dir>
 node "${CLAUDE_PLUGIN_ROOT}/scripts/scan-lockfile.mjs" <project-dir> [--offline]
+node "${CLAUDE_PLUGIN_ROOT}/scripts/scan-llm.mjs" <project-dir>
 ```
 
 `scan-lockfile.mjs` queries OSV and the npm/PyPI registries using package names
