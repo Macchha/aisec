@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { scanAll, MODEL_ONLY_RULES } from '../../plugin/scripts/scan-all.mjs';
+import { scanLlmApp } from '../../plugin/scripts/scan-llm.mjs';
 
 const roots = [];
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'aisec-cli-')); roots.push(d); return d; };
@@ -119,16 +120,57 @@ describe('report shape', () => {
     expect(r.coverage.every(c => c.status === 'not-assessed')).toBe(true);
   });
 
+  // OSV answers every query, with no advisories.
+  const osvClean = async (url, init) => {
+    if (!String(url).includes('querybatch')) throw new Error(`unexpected fetch ${url}`);
+    const { queries } = JSON.parse(init.body);
+    return { ok: true, status: 200, json: async () => ({ results: queries.map(() => ({})) }) };
+  };
+  const llm03App = () => project({
+    src: "import OpenAI from 'openai';\n",
+    mcp: { mcpServers: {} },
+    pkg: { name: 'x', dependencies: {} },
+    lock: { lockfileVersion: 3, packages: { 'node_modules/a': { version: '1.0.0' } } },
+  });
+
   it('credits LLM03 as checked when config, a lockfile and a model-call file were all scanned online', async () => {
-    const d = project({
-      src: "import OpenAI from 'openai';\n",
-      mcp: { mcpServers: {} },
-      pkg: { name: 'x', dependencies: {} },
-      lock: { lockfileVersion: 3, packages: { 'node_modules/a': { version: '1.0.0' } } },
-    });
-    vi.stubGlobal('fetch', async () => { throw new Error('network stubbed'); });
+    vi.stubGlobal('fetch', osvClean);
     try {
-      const r = await scanAll(d);
+      const r = await scanAll(llm03App());
+      expect(r.coverage.find(c => c.id === 'LLM03').status).toBe('checked');
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  // OSV failures are caught inside scanDependencies; a scan that returned normally is not one that checked.
+  it('does not credit VULN_KNOWN when every OSV request fails', async () => {
+    vi.stubGlobal('fetch', async () => { throw new Error('ECONNREFUSED (stub)'); });
+    try {
+      const r = await scanAll(llm03App());
+      const row = r.coverage.find(c => c.id === 'LLM03');
+      expect(row.status).not.toBe('checked');
+      expect(row.why).toMatch(/VULN_KNOWN/);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('does not credit VULN_KNOWN for a lockfile that parses to zero packages', async () => {
+    const d = project({ mcp: { mcpServers: {} }, src: "import OpenAI from 'openai';\n", pkg: { name: 'x' },
+      lock: { lockfileVersion: 3, packages: {} } });
+    vi.stubGlobal('fetch', osvClean);
+    try {
+      const row = (await scanAll(d)).coverage.find(c => c.id === 'LLM03');
+      expect(row.status).not.toBe('checked');
+      expect(row.why).toMatch(/VULN_KNOWN/);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('credits VULN_KNOWN under --offline when a local OSV mirror answered', async () => {
+    const db = tmp();
+    mkdirSync(join(db, 'npm'));
+    writeFileSync(join(db, 'npm', 'GHSA-x.json'), JSON.stringify({ id: 'GHSA-x',
+      affected: [{ package: { ecosystem: 'npm', name: 'other' }, versions: ['1.0.0'] }] }));
+    vi.stubGlobal('fetch', async () => { throw new Error('offline scan must not fetch'); });
+    try {
+      const r = await scanAll(llm03App(), { offline: true, osvDb: db });
       expect(r.coverage.find(c => c.id === 'LLM03').status).toBe('checked');
     } finally { vi.unstubAllGlobals(); }
   });
@@ -152,6 +194,31 @@ describe('report shape', () => {
 
   it('rejects a target that does not exist rather than reporting it clean', async () => {
     await expect(scanAll('/nope/not/here', { offline: true })).rejects.toThrow(/not.*exist|ENOENT/i);
+  });
+});
+
+describe('LLM rules are credited only for the files they ran over', () => {
+  it('credits only PROMPT_SECRET when the model-call file was oversized and a prompt file was read', async () => {
+    const d = tmp();
+    writeFileSync(join(d, 'app.js'), `import openai\nx=1;${'a'.repeat(30_000)}\n`);
+    mkdirSync(join(d, 'prompts'));
+    writeFileSync(join(d, 'prompts', 'p.md'), 'hi\n');
+    const llm = await scanLlmApp(d);
+    expect(llm.ran).toEqual(['PROMPT_SECRET']);
+    const cov = Object.fromEntries((await scanAll(d, { offline: true })).coverage.map(c => [c.id, c]));
+    expect(cov.LLM10.status).toBe('not-assessed');
+    expect(cov.LLM07.status).toBe('partial');
+  });
+
+  it('does not credit the IaC rules when there is no IaC, and says so', async () => {
+    const d = project({ mcp: { mcpServers: {} } });
+    writeFileSync(join(d, 'app.py'), 'import openai\nclient.chat.completions.create(model="m", max_tokens=5)\n');
+    const r = await scanAll(d, { offline: true });
+    expect(skipText(r)).toMatch(/no IaC found .* — IaC rules did not run/);
+    const llm06 = r.coverage.find(c => c.id === 'LLM06');
+    expect(llm06.status).toBe('partial');
+    expect(llm06.why).toMatch(/IAM_WILDCARD/);
+    expect(llm06.why).toMatch(/ACTION_NO_CONFIRM/);
   });
 });
 

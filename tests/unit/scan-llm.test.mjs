@@ -108,7 +108,8 @@ describe('scanLlmApp', () => {
     const d = repo({ 'app.py': BEDROCK, 'prompts/a.txt': 'x' });
     const r = await scanLlmApp(d);
     expect(r.scanned.sort()).toEqual([join(d, 'app.py'), join(d, 'prompts/a.txt')]);
-    expect(r.skipped).toEqual([]);
+    // No IaC in this repo, so the IaC rules did not run, and the report says so.
+    expect(r.skipped).toEqual([`${d}: no IaC found (looked for *.tf, template.y?ml, *.template.json, serverless.yml, IAM policy JSON) — IaC rules did not run`]);
   });
 
   it('emits the cdk synth hint when cdk.json exists without cdk.out', async () => {
@@ -122,7 +123,8 @@ describe('scanLlmApp', () => {
     const d = repo({ 'min.js': `import O from 'openai';\nO.create(${'a'.repeat(20_001)})\n` });
     const r = await scanLlmApp(d);
     expect(r.scanned).toEqual([]);
-    expect(r.skipped).toEqual([`${join(d, 'min.js')}: LLM app rules skipped — a line exceeds 20000 characters (minified or generated?)`]);
+    expect(r.skipped[0]).toBe(`${join(d, 'min.js')}: LLM app rules skipped — a line exceeds 20000 characters (minified or generated?)`);
+    expect(r.skipped.slice(1)).toEqual([expect.stringMatching(/no IaC found/)]);
   });
 });
 

@@ -4,8 +4,8 @@ import { isMainModule } from './lib/cli.mjs';
 import { emptyReport, sortFindings } from './lib/findings.mjs';
 import { scanConfig, discoverConfigs, CONFIG_NAMES, CONFIG_RULES } from './scan-config.mjs';
 import { scanUnicode } from './scan-unicode.mjs';
-import { scanLlmApp, LLM_RULES } from './scan-llm.mjs';
-import { scanDependencies, collectLockfiles, collectDirectDeps, SCA_RULES } from './scan-lockfile.mjs';
+import { scanLlmApp } from './scan-llm.mjs';
+import { scanDependencies, collectLockfiles, collectDirectDeps } from './scan-lockfile.mjs';
 import { computeCoverage } from './lib/owasp.mjs';
 import { loadRegistryConfig } from './lib/regconfig.mjs';
 
@@ -78,14 +78,14 @@ export async function scanAll(root, { offline = false, privateScopes = [], regis
   try {
     const llm = await scanLlmApp(root);
     absorb(llm);
-    if (llm.scanned.length > 0) LLM_RULES.forEach(r => ranRules.add(r));
+    llm.ran.forEach(r => ranRules.add(r));
   } catch (err) { report.skipped.push(`${root}: LLM app scan skipped — ${err.message}`); }
 
   // ---- Dependencies
   try {
     const locks = collectLockfiles(root);
     const direct = collectDirectDeps(root);
-    absorb(await scanDependencies({
+    const deps = await scanDependencies({
       lockfiles: locks.lockfiles,
       directDeps: direct.deps,
       offline,
@@ -95,9 +95,10 @@ export async function scanAll(root, { offline = false, privateScopes = [], regis
       // Both collectors report what they could not read; carry those through rather
       // than dropping them, or an unreadable manifest becomes an invisible gap.
       skipped: [...locks.skipped, ...direct.skipped],
-    }));
-    // VULN_KNOWN needs OSV, so an offline run does not count as SCA having run.
-    if (locks.lockfiles.length > 0 && !offline) SCA_RULES.forEach(r => ranRules.add(r));
+    });
+    absorb(deps);
+    // Only rules whose lookups completed: OSV and registry failures are caught inside.
+    deps.ran.forEach(r => ranRules.add(r));
   } catch (err) {
     report.skipped.push(`${root}: dependency scan skipped — ${err.message}`);
   }

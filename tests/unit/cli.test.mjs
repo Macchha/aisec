@@ -22,6 +22,18 @@ describe('coverage table', () => {
     expect(out).toMatch(/OWASP LLM Top 10 coverage/);
     expect(out).toMatch(/LLM10/);
   });
+
+  // A partial row is a gap too: its why (which rules did not run) is printed, as for not-assessed.
+  it('prints the why under every row that is not checked, partial included', () => {
+    const out = run('scan', CLEAN, '--offline').stdout.split('\n');
+    const rows = out.map((l, i) => [l, out[i + 1]]).filter(([l]) => /^ {2}LLM\d\d /.test(l));
+    expect(rows).toHaveLength(10);
+    expect(rows.some(([l]) => /\bpartial\b/.test(l))).toBe(true);
+    for (const [row, next] of rows) {
+      if (/\bchecked\b/.test(row)) continue;
+      expect(next, row).toMatch(/^ {6}\S/);
+    }
+  });
 });
 
 describe('exit codes are the CI contract', () => {

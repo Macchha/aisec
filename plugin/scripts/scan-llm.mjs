@@ -253,7 +253,8 @@ export function discoverLlmFiles(root) {
 }
 
 export async function scanLlmApp(root) {
-  const report = emptyReport();
+  // `ran`: the rules that actually ran over at least one file, for scan-all coverage.
+  const report = { ...emptyReport(), ran: [] };
   const found = discoverLlmFiles(root);
   report.skipped.push(...found.skipped);
   if (found.modelCall.length === 0) {
@@ -266,6 +267,7 @@ export async function scanLlmApp(root) {
       `${root}: CDK source is not analysed; run cdk synth and scan again — cdk.out/*.template.json is covered`);
   }
   const code = new Set(found.modelCall);
+  const ran = new Set();
   for (const file of [...found.modelCall, ...found.prompt]) {
     let text;
     try { text = readFileSync(file, 'utf8'); }
@@ -275,11 +277,22 @@ export async function scanLlmApp(root) {
       report.skipped.push(`${file}: LLM app rules skipped — a line exceeds 20000 characters (minified or generated?)`);
       continue;
     }
-    if (code.has(file)) report.findings.push(...scanLlmText(text, file), ...scanPromptText(text, file, { literalOnly: true }));
-    else report.findings.push(...scanPromptText(text, file));
+    if (code.has(file)) {
+      report.findings.push(...scanLlmText(text, file), ...scanPromptText(text, file, { literalOnly: true }));
+      CODE_RULES.forEach(r => ran.add(r));
+    } else {
+      report.findings.push(...scanPromptText(text, file));
+      ran.add('PROMPT_SECRET');
+    }
     report.scanned.push(file);
   }
+  if (found.iac.length === 0) {
+    report.skipped.push(
+      `${root}: no IaC found (looked for *.tf, template.y?ml, *.template.json, serverless.yml, IAM policy JSON) — IaC rules did not run`);
+  }
   const iac = scanLlmIac(found.iac);
+  if (iac.scanned.length > 0) IAC_RULES.forEach(r => ran.add(r));
+  report.ran = LLM_RULES.filter(r => ran.has(r));
   report.findings.push(...iac.findings);
   report.scanned.push(...iac.scanned);
   report.skipped.push(...iac.skipped);
