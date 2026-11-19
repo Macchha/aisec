@@ -145,9 +145,17 @@ function containedPath(candidate: string): string {
   // so a symlink *inside* ROOT pointing at /etc/passwd resolves to a path under
   // ROOT and passes. `readFile` then follows the link. Resolve for real.
   const lexical = resolve(REAL_ROOT, candidate);
-  // realpath the deepest existing ancestor so this also works for a file being
-  // created, then re-attach the leaf.
-  const real = resolve(realpathSync(dirname(lexical)), basename(lexical));
+  // realpath the full target when it exists, so a symlink at the leaf is
+  // followed and judged. Only when it does not exist yet (ENOENT) realpath the
+  // parent directory and re-attach the leaf; a missing parent throws, which
+  // fails closed.
+  let real: string;
+  try {
+    real = realpathSync(lexical);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    real = resolve(realpathSync(dirname(lexical)), basename(lexical));
+  }
   const rel = relative(REAL_ROOT, real);
   if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) throw new Error('path escapes root');
   return real;
@@ -156,15 +164,18 @@ function containedPath(candidate: string): string {
 
 The check above is still time-of-check-to-time-of-use racy: between
 `realpathSync` and the eventual `readFile`, an attacker with write access inside
-ROOT can swap a component for a symlink. Closing that needs an `O_NOFOLLOW`
+ROOT can swap a component for a symlink. When creating a new file, open it with
+`fs.open(target, 'wx')` (`O_CREAT|O_EXCL`, which refuses an existing link) rather
+than a plain write. Closing the race fully needs an `O_NOFOLLOW`
 open, or `fs.promises.open` on a directory handle and operating relative to it.
 Say so rather than presenting the resolve-and-compare pattern as complete.
 
 **Detection**: Trace parameters into `fs`/`fs.promises` calls, `open`, `Path`,
 `shutil`, and any archive extraction. **A containment check must resolve the path
 — including symlinks — and then verify the resolved result stays under a root.**
-In Node that means `realpathSync`/`fs.promises.realpath` before the `relative`
-comparison; `path.resolve` alone is lexical and does not qualify, which makes it
+In Node that means `realpathSync`/`fs.promises.realpath` of the **full target
+when it exists** (not only its parent, or a symlink at the leaf escapes) before
+the `relative` comparison; `path.resolve` alone is lexical and does not qualify, which makes it
 the most common near-miss in this rule. Python's `Path.resolve()` *does* resolve
 symlinks by default, so `Path.resolve().is_relative_to(root)` is adequate — note
 that the JS and Python idioms are not equivalent even though they read alike.
