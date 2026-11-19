@@ -58,7 +58,7 @@ describe('SKILL.md', () => {
     const body = text();
     for (const f of ['rules-metadata.md', 'rules-primitives.md', 'rules-dataflow.md',
                      'rules-transport.md', 'rules-config.md', 'rules-sca.md', 'rules-container.md',
-                     'rules-llm-code.md', 'rules-llm-iac.md', 'rules-app.md',
+                     'rules-llm-code.md', 'rules-llm-iac.md', 'rules-app-sinks.md', 'rules-app-context.md',
                      'threat-model.md']) {
       expect(body, `SKILL.md never links references/${f}`).toContain(`references/${f}`);
     }

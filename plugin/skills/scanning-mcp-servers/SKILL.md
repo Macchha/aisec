@@ -74,7 +74,8 @@ lines below are an index.
 | `references/rules-config.md` | `SECRET_INLINE` … `TRIFECTA` (what `scan-config.mjs` decides) |
 | `references/rules-llm-code.md` | `NO_MAX_TOKENS` … `PROMPT_SECRET` (what `scan-llm.mjs` decides in SDK code) |
 | `references/rules-llm-iac.md` | `IAM_WILDCARD` … `OPENSEARCH_NO_ENCRYPTION` (what `scan-llm.mjs` decides in Terraform/CloudFormation) |
-| `references/rules-app.md` | APP010–APP018 (model output into sinks, retrieval tenant filter, prompt-prose authz, unbounded agent loops) |
+| `references/rules-app-sinks.md` | APP010–APP014 (model output into shell, eval, path, URL, SQL/HTML sinks) |
+| `references/rules-app-context.md` | APP015–APP018 (secrets in prompts, retrieval tenant filter, prompt-prose authz, unbounded agent loops) |
 | `references/rules-sca.md` | `VULN_KNOWN` … `TRUST_BOUNDARY` (what `scan-lockfile.mjs` decides) |
 | `references/rules-container.md` | `CONTAINER_*` (what `aisec inventory` decides about running containers; not part of a project review) |
 | `references/threat-model.md` | Why these rules exist, and the V1 gaps |
@@ -215,7 +216,7 @@ or helper, `LOW` for a pattern match you could not trace.
 - **MCP015** (HIGH) — an environment variable or secret flows into an outbound
   request or into returned tool content.
 
-### LLM application code — `references/rules-app.md`
+### LLM application code — `references/rules-app-sinks.md`, `references/rules-app-context.md`
 
 The source here is the model's output (a completion, a parsed tool-call
 argument, a chain result), not a tool parameter. It is attacker-influenced for
