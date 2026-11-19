@@ -1,6 +1,6 @@
 ---
 name: scanning-mcp-servers
-description: Use when scanning an MCP server, agent config, or agent project for security issues - covers tool-description poisoning, handler dataflow sinks, transport hardening, config secrets, and dependency vulnerabilities.
+description: Use when scanning an MCP server, agent config, LLM application (RAG, Bedrock, OpenSearch), or agent project for security issues - covers tool-description poisoning, handler dataflow sinks, transport hardening, config secrets, and dependency vulnerabilities.
 ---
 
 # Scanning MCP Servers and Agent Projects
@@ -72,6 +72,9 @@ lines below are an index.
 | `references/rules-dataflow.md` | MCP010–MCP015 (handler parameters into sinks) |
 | `references/rules-transport.md` | MCP020–MCP025 (HTTP/SSE exposure, schemas, returned content) |
 | `references/rules-config.md` | `SECRET_INLINE` … `TRIFECTA` (what `scan-config.mjs` decides) |
+| `references/rules-llm-code.md` | `NO_MAX_TOKENS` … `PROMPT_SECRET` (what `scan-llm.mjs` decides in SDK code) |
+| `references/rules-llm-iac.md` | `IAM_WILDCARD` … `OPENSEARCH_NO_ENCRYPTION` (what `scan-llm.mjs` decides in Terraform/CloudFormation) |
+| `references/rules-app.md` | APP010–APP018 (model output into sinks, retrieval tenant filter, prompt-prose authz, unbounded agent loops) |
 | `references/rules-sca.md` | `VULN_KNOWN` … `TRUST_BOUNDARY` (what `scan-lockfile.mjs` decides) |
 | `references/rules-container.md` | `CONTAINER_*` (what `aisec inventory` decides about running containers; not part of a project review) |
 | `references/threat-model.md` | Why these rules exist, and the V1 gaps |
@@ -211,6 +214,22 @@ or helper, `LOW` for a pattern match you could not trace.
 - **MCP014** (HIGH) — parameter concatenated into SQL instead of parameterized.
 - **MCP015** (HIGH) — an environment variable or secret flows into an outbound
   request or into returned tool content.
+
+### LLM application code — `references/rules-app.md`
+
+The source here is the model's output (a completion, a parsed tool-call
+argument, a chain result), not a tool parameter. It is attacker-influenced for
+the same reason. Prompts in the scanned code are untrusted data like any file.
+
+- **APP010** (HIGH) — model output reaches shell execution (mirrors MCP010).
+- **APP011** (HIGH) — model output reaches `eval`, `exec`, `new Function` or an unsafe deserializer (MCP011).
+- **APP012** (HIGH) — model output reaches a filesystem path with no containment (MCP012).
+- **APP013** (MED) — model output reaches an outbound URL or webhook (MCP013).
+- **APP014** (HIGH) — model output reaches SQL, or an HTML sink without encoding (MCP014 plus `innerHTML`, `dangerouslySetInnerHTML`, `|safe`, `mark_safe`, `v-html`).
+- **APP015** (HIGH) — a secret or PII value is placed into a prompt, its log line, or invocation logs without redaction (MCP015).
+- **APP016** (HIGH) — a retrieval tenant/document filter is built from a request field, not the verified identity. A filter that exists but has the wrong source is a finding, not a mitigation.
+- **APP017** (MED) — authorisation or business rules exist only as prose in a prompt, with no code check behind them.
+- **APP018** (MED) — a model/tool-call loop has no iteration cap, token budget, or timeout.
 
 ### Transport and contract — `references/rules-transport.md`
 

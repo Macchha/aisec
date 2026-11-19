@@ -97,7 +97,7 @@ corrected on disk minutes earlier.
 
 ## The CLI covers half the rules, on purpose
 
-The CLI runs the **deterministic scripts only**. Nineteen of the thirty-seven
+The CLI runs the **deterministic scripts only**. Twenty-eight of the fifty-seven
 rules need reading comprehension — whether a description is issuing orders,
 whether a parameter reaches a sink, whether a path check actually contains — and
 a CLI has no model to do that with.
@@ -107,6 +107,8 @@ a CLI has no model to do that with.
 | Config, unicode, dependencies | yes | yes |
 | MCP001, MCP003–MCP008 | yes | **no** |
 | MCP010–MCP015, MCP020–MCP025 | yes | **no** |
+| LLM app rules (SDK code, IaC) | yes | yes |
+| APP010–APP018 | yes | **no** |
 
 **Every CLI report names the rules it did not run**, in `skipped[]`, every time —
 including on a report with no findings at all. A tool that quietly applies half

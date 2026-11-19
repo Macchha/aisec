@@ -14,6 +14,8 @@ const FILES = {
                          'REMOTE_CODE_TRUSTED', 'TLS_VERIFY_OFF', 'PROMPT_SECRET'],
   'rules-llm-iac.md':   ['IAM_WILDCARD', 'ACTION_NO_CONFIRM', 'OPENSEARCH_PUBLIC',
                          'OPENSEARCH_NO_FGAC', 'OPENSEARCH_NO_ENCRYPTION'],
+  'rules-app.md':       ['APP010', 'APP011', 'APP012', 'APP013', 'APP014', 'APP015',
+                         'APP016', 'APP017', 'APP018'],
   'rules-sca.md':       ['VULN_KNOWN', 'DEPRECATED', 'PKG_UNKNOWN', 'PKG_NEW',
                          'PKG_LOWDL', 'INSTALL_SCRIPTS', 'NO_REPO', 'STALE', 'TRUST_BOUNDARY'],
   'rules-container.md': ['CONTAINER_PRIVILEGED', 'CONTAINER_DOCKER_SOCK',

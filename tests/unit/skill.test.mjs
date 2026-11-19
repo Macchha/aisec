@@ -41,6 +41,7 @@ describe('SKILL.md', () => {
       ...Array.from({ length: 8 }, (_, i) => `MCP00${i + 1}`),
       'MCP010', 'MCP011', 'MCP012', 'MCP013', 'MCP014', 'MCP015',
       'MCP020', 'MCP021', 'MCP022', 'MCP023', 'MCP024', 'MCP025',
+      ...Array.from({ length: 9 }, (_, i) => `APP01${i}`),
     ];
     for (const id of ids) expect(body, `missing ${id}`).toContain(id);
   });
@@ -57,6 +58,7 @@ describe('SKILL.md', () => {
     const body = text();
     for (const f of ['rules-metadata.md', 'rules-primitives.md', 'rules-dataflow.md',
                      'rules-transport.md', 'rules-config.md', 'rules-sca.md', 'rules-container.md',
+                     'rules-llm-code.md', 'rules-llm-iac.md', 'rules-app.md',
                      'threat-model.md']) {
       expect(body, `SKILL.md never links references/${f}`).toContain(`references/${f}`);
     }

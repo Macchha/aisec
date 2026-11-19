@@ -4,26 +4,24 @@
 //
 // `rules` lists only rules that exist today. Rows the spec marks checked or partial
 // with no rules yet are not-assessed here, with the spec's reason, until their rules land.
-// LLM05 has no rules yet and carries a placeholder why; the spec's wording returns with their rules.
 export const OWASP_LLM = [
   { id: 'LLM01', name: 'Prompt Injection', rules: [], status: 'not-assessed',
     why: 'behavioural; needs runtime red-team (promptfoo owasp:llm, garak) and Bedrock Guardrails prompt-attack filter' },
-  { id: 'LLM02', name: 'Sensitive Information Disclosure', rules: ['SECRET_INLINE', 'PROMPT_SECRET'], status: 'partial',
+  { id: 'LLM02', name: 'Sensitive Information Disclosure', rules: ['SECRET_INLINE', 'PROMPT_SECRET', 'APP015'], status: 'partial',
     why: 'secrets in config/prompts/outputs are checked; PII leakage through model answers is runtime' },
   { id: 'LLM03', name: 'Supply Chain', rules: ['VULN_KNOWN', 'TYPOSQUAT', 'VERSION_UNPINNED', 'HF_REVISION_UNPINNED', 'REMOTE_CODE_TRUSTED'], status: 'checked' },
   { id: 'LLM04', name: 'Data and Model Poisoning', rules: [], status: 'not-assessed',
     why: 'depends on who can write to the knowledge base; an ingestion-path review, not a source scan' },
-  { id: 'LLM05', name: 'Improper Output Handling', rules: [], status: 'not-assessed',
-    why: 'rules for this row land in a later release; nothing here was assessed' },
+  { id: 'LLM05', name: 'Improper Output Handling', rules: ['APP010', 'APP011', 'APP012', 'APP013', 'APP014'], status: 'checked' },
   { id: 'LLM06', name: 'Excessive Agency', rules: ['EXEC_SERVER', 'IAM_WILDCARD', 'ACTION_NO_CONFIRM'], status: 'partial',
     why: 'IaC and action-group shape are checked; whether a tool *should* exist is a design review' },
-  { id: 'LLM07', name: 'System Prompt Leakage', rules: ['PROMPT_SECRET'], status: 'partial',
+  { id: 'LLM07', name: 'System Prompt Leakage', rules: ['PROMPT_SECRET', 'APP017'], status: 'partial',
     why: 'what would hurt if the prompt leaked is checked; whether it leaks is runtime' },
-  { id: 'LLM08', name: 'Vector and Embedding Weaknesses', rules: ['TLS_VERIFY_OFF', 'OPENSEARCH_PUBLIC', 'OPENSEARCH_NO_FGAC', 'OPENSEARCH_NO_ENCRYPTION'], status: 'checked',
+  { id: 'LLM08', name: 'Vector and Embedding Weaknesses', rules: ['TLS_VERIFY_OFF', 'OPENSEARCH_PUBLIC', 'OPENSEARCH_NO_FGAC', 'OPENSEARCH_NO_ENCRYPTION', 'APP016'], status: 'checked',
     why: 'client TLS and IaC posture are checked; retrieval tenant isolation is APP016 under /aisec-review' },
   { id: 'LLM09', name: 'Misinformation', rules: [], status: 'not-assessed',
     why: 'needs a golden Q&A set and a grounding eval (Bedrock evaluations, Guardrails contextual grounding)' },
-  { id: 'LLM10', name: 'Unbounded Consumption', rules: ['NO_MAX_TOKENS', 'NO_GUARDRAIL'], status: 'partial',
+  { id: 'LLM10', name: 'Unbounded Consumption', rules: ['NO_MAX_TOKENS', 'NO_GUARDRAIL', 'APP018'], status: 'partial',
     why: 'per-call caps are checked; API-level throttling and quotas live in the gateway, not the repo' },
 ];
 

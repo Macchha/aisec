@@ -23,7 +23,7 @@ describe('the model layer is always recorded as not run', () => {
   it('names the rules the CLI cannot apply, on an otherwise empty project', async () => {
     const r = await scanAll(tmp(), { offline: true });
     expect(skipText(r)).toMatch(/model/i);
-    for (const id of ['MCP001', 'MCP010', 'MCP021']) {
+    for (const id of ['MCP001', 'MCP010', 'MCP021', 'APP016']) {
       expect(skipText(r), `${id} should be named as not run`).toContain(id);
     }
   });
@@ -45,6 +45,7 @@ describe('the model layer is always recorded as not run', () => {
   it('exports the list so the docs and the code cannot drift', () => {
     expect(MODEL_ONLY_RULES).toContain('MCP001');
     expect(MODEL_ONLY_RULES).toContain('MCP025');
+    expect(MODEL_ONLY_RULES).toContain('APP018');
     expect(MODEL_ONLY_RULES.length).toBeGreaterThan(15);
   });
 });
