@@ -17,7 +17,8 @@ export function hasOversizedLine(text, max = MAX_LINE) {
  * `lang` is 'js' or 'py' and picks the comment/string syntax. A match inside a string
  * or comment is ignored. `complete:false` means EOF came first — the rule must not
  * read absence from it. `oversized` means a line is past 20 000 chars (minified or
- * generated): nothing is scanned, and the caller records the skip.
+ * generated): nothing is scanned, and the caller records the skip. `start`/`end` are the
+ * span text's offsets in `text` ([start, end)), so callers can test presence without rescanning it.
  */
 export function callSpans(text, nameRe, { lang = 'js' } = {}) {
   if (hasOversizedLine(text)) return { spans: [], oversized: true };
@@ -31,12 +32,9 @@ export function callSpans(text, nameRe, { lang = 'js' } = {}) {
     let i = m.index + m[0].length;
     while (/\s/.test(text[i] ?? '')) i++;
     if (text[i] !== '(' || skip[i]) continue;
-    const end = close.get(i);
-    spans.push({
-      line: lineOf(lineStarts, m.index),
-      text: text.slice(i, end === undefined ? text.length : end + 1),
-      complete: end !== undefined,
-    });
+    const c = close.get(i);
+    const end = c === undefined ? text.length : c + 1;
+    spans.push({ line: lineOf(lineStarts, m.index), text: text.slice(i, end), complete: c !== undefined, start: i, end });
   }
   return { spans, oversized: false };
 }

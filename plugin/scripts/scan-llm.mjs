@@ -6,6 +6,7 @@ import { emptyReport, sortFindings, finding, mask as maskValue } from './lib/fin
 import { classifySecret } from './lib/secrets.mjs';
 import { hasOversizedLine, callSpans, codeMask } from './lib/callspan.mjs';
 import { walkFiles } from './lib/walk.mjs';
+import { lineIndex } from './lib/iac.mjs';
 import { IAC_RULES, scanLlmIac } from './scan-llm-iac.mjs';
 
 /** Rule ids this scanner owns. */
@@ -50,28 +51,67 @@ const OPENSEARCH_CALL_RE = /\b(?:OpenSearch|AsyncOpenSearch|Client)\b/;
 const IDENT_ARG_RE = /(?:[=:]|\*\*|\.\.\.|\()\s*([A-Za-z_$][\w$]*)\s*(?=[,)\n\r}]|$)/g;
 const NOT_A_NAME = new Set(['True', 'False', 'None', 'true', 'false', 'null', 'undefined']);
 const DEFINITION_RE = /\b(?:def|function)\s+/;
+// `name =` / `name:` on a line. The lookbehind starts a match only at the head of an identifier run,
+// so `a$a$a$…` is one attempt, not one per `$`.
+const DEF_NAME_RE = /(?<![\w$])([A-Za-z_$][\w$]*)\s*(?:=(?!=)|:)/g;
+const DEF_WINDOW = 40; // lines after a definition that may still set what it holds
+const NONE = 0x7fffffff;
+
+const lowerBound = (a, x) => {
+  let lo = 0, hi = a.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (a[mid] < x) lo = mid + 1; else hi = mid; }
+  return lo;
+};
+
+// Offset of the first `re` match lying wholly inside [a, b), or -1. One scan of `text`, then a
+// binary search per query: testing each span's own text is quadratic when spans nest.
+function matchIndex(text, re) {
+  const starts = [], ends = [];
+  for (const m of text.matchAll(new RegExp(re.source, re.flags.replace('g', '') + 'g'))) {
+    starts.push(m.index); ends.push(m.index + m[0].length);
+  }
+  return (a, b) => { const i = lowerBound(starts, a); return i < starts.length && ends[i] <= b ? starts[i] : -1; };
+}
+
+// Range minimum over `vals` (iterative segment tree): min of vals[lo..hi).
+function rangeMin(vals) {
+  const n = vals.length, t = new Int32Array(2 * n).fill(NONE);
+  t.set(vals, n);
+  for (let i = n - 1; i > 0; i--) t[i] = Math.min(t[2 * i], t[2 * i + 1]);
+  return (lo, hi) => {
+    let m = NONE;
+    for (lo += n, hi += n; lo < hi; lo >>= 1, hi >>= 1) {
+      if (lo & 1) m = Math.min(m, t[lo++]);
+      if (hi & 1) m = Math.min(m, t[--hi]);
+    }
+    return m;
+  };
+}
 
 /**
  * Where do the names a call's arguments come from say `re`? Only definitions before the call
  * count (a later one cannot be its argument), and the window ends at the call.
- * true: some name's definition sets it. false: names exist but none does. null: fully literal.
+ * Returns span => true: some name's definition sets it; false: names exist but none does; null: fully literal.
+ * Linear: per name, the earliest line at which any of its definitions sees `re` within DEF_WINDOW
+ * lines; a call on line L resolves when one of its names has that line before L.
  * ponytail: one hop, same file; a variable assembled elsewhere reads as unresolved (MED).
  */
-function resolvedInFile(lines, span, re) {
-  const names = [...span.text.matchAll(IDENT_ARG_RE)].map(m => m[1]).filter(n => !NOT_A_NAME.has(n));
-  if (names.length === 0) return null;
-  const before = lines.slice(0, span.line - 1);
-  for (const name of names) {
-    const def = new RegExp(`\\b${name.replace(/\$/g, '\\$')}\\s*(?:=(?!=)|:)`);
-    for (let i = 0; i < before.length; i++) {
-      if (def.test(before[i]) && re.test(before.slice(i, i + 41).join('\n'))) return true;
-    }
+function resolver(lines, defs, args, re) {
+  const next = new Int32Array(lines.length + 1).fill(NONE); // next[i]: first line >= i where `re` matches
+  for (let i = lines.length - 1; i >= 0; i--) next[i] = re.test(lines[i]) ? i : next[i + 1];
+  const seen = new Map(); // name -> earliest line its definitions see `re`
+  for (const [name, at] of defs) {
+    let best = NONE;
+    for (const i of at) if (next[i] - i <= DEF_WINDOW && next[i] < best) best = next[i];
+    seen.set(name, best);
   }
-  return false;
+  const min = rangeMin(Int32Array.from(args.names, n => seen.get(n) ?? NONE));
+  return span => {
+    const lo = lowerBound(args.at, span.start), hi = lowerBound(args.at, span.end);
+    if (lo === hi) return null;
+    return min(lo, hi) < span.line - 1;
+  };
 }
-
-// 1-based line of `index` in `text`, or inside a span that starts on `startLine`.
-const lineAt = (text, index) => text.slice(0, index).split('\n').length;
 
 /** Model-call rules over one file's text. Pure: no I/O. */
 export function scanLlmText(text, filePath) {
@@ -81,30 +121,59 @@ export function scanLlmText(text, filePath) {
   const spansOf = re => callSpans(text, re, { lang }).spans;
   const add = (id, severity, line, message, hint, confidence = 'HIGH') =>
     out.push(finding({ id, severity, confidence, file: filePath, line, message, hint }));
+  const lineAt = lineIndex(text);
   const defRe = new RegExp(`${DEFINITION_RE.source}(?:${MODEL_CALL_RE.source})\\s*\\(`);
+  const defLines = new Map(); // line -> is a `def`/`function` of a model-call name; one test per line
+  const isDefLine = n => {
+    if (!defLines.has(n)) defLines.set(n, defRe.test(lines[n - 1] ?? ''));
+    return defLines.get(n);
+  };
+  // Every `name =` / `name:` definition and every identifier argument, read once per file.
+  const defs = new Map();
+  lines.forEach((l, i) => {
+    for (const m of l.matchAll(DEF_NAME_RE)) {
+      if (!defs.has(m[1])) defs.set(m[1], []);
+      const at = defs.get(m[1]);
+      if (at[at.length - 1] !== i) at.push(i);
+    }
+  });
+  const args = { at: [], names: [] };
+  for (const m of text.matchAll(IDENT_ARG_RE)) {
+    if (NOT_A_NAME.has(m[1])) continue;
+    args.at.push(m.index + m[0].indexOf(m[1]));
+    args.names.push(m[1]);
+  }
 
   // Absence is read only from a complete span; an unclosed one is a truncated file.
   // A `def converse(` / `function converse(` is a definition, not a call.
-  const missing = (span, re) => {
-    if (!span.complete || re.test(span.text) || defRe.test(lines[span.line - 1] ?? '')) return null;
-    const resolved = resolvedInFile(lines, span, re);
-    if (resolved === true) return null;
-    return resolved === false ? 'MED' : 'HIGH';
+  const missingFor = re => {
+    const present = matchIndex(text, re);
+    let resolve = null; // built on first use: most files never need it
+    return span => {
+      if (!span.complete || present(span.start, span.end) !== -1 || isDefLine(span.line)) return null;
+      resolve ??= resolver(lines, defs, args, re);
+      const resolved = resolve(span);
+      if (resolved === true) return null;
+      return resolved === false ? 'MED' : 'HIGH';
+    };
   };
 
+  const noCapOf = missingFor(MAX_TOKENS_RE);
   for (const span of spansOf(MODEL_CALL_RE)) {
-    const noCap = missing(span, MAX_TOKENS_RE);
+    const noCap = noCapOf(span);
     if (noCap) add('NO_MAX_TOKENS', 'MED', span.line, 'Model call sets no output token cap',
       'Set max_tokens / maxTokens (Bedrock Converse: inferenceConfig.maxTokens) so one request cannot generate unbounded output', noCap);
   }
+  const noGuardOf = missingFor(GUARDRAIL_RE);
   for (const span of spansOf(BEDROCK_CALL_RE)) {
-    const noGuard = missing(span, GUARDRAIL_RE);
+    const noGuard = noGuardOf(span);
     if (noGuard) add('NO_GUARDRAIL', 'WARN', span.line, 'Bedrock call carries no guardrail',
       'Pass guardrailIdentifier/guardrailVersion (invoke_model) or guardrailConfig (converse) so input and output are filtered', noGuard);
   }
   const loads = [...spansOf(FROM_PRETRAINED_RE), ...spansOf(PIPELINE_RE).filter(s => STRING_FIRST_ARG_RE.test(s.text))];
+  const revision = loads.length ? matchIndex(text, REVISION_RE) : null;
   for (const span of loads) {
-    if (span.complete && !REVISION_RE.test(span.text) && !LOCAL_MODEL_RE.test(span.text))
+    if (span.complete && revision(span.start, span.end) === -1 && !LOCAL_MODEL_RE.test(span.text))
       add('HF_REVISION_UNPINNED', 'MED', span.line, 'Hugging Face model loaded without a pinned revision',
         'Pass revision="<commit sha>" so a changed upstream repo cannot swap the weights under you');
   }
@@ -117,7 +186,7 @@ export function scanLlmText(text, filePath) {
       for (const m of text.matchAll(re)) {
         const i = m.index;
         if (mask.comment[i] || (mask.skip[i] && !(ok && ok(m)))) continue;
-        seen.add(lineAt(text, i));
+        seen.add(lineAt(i));
       }
       return [...seen];
     };
@@ -129,10 +198,11 @@ export function scanLlmText(text, filePath) {
       add('TLS_VERIFY_OFF', 'HIGH', line, 'TLS certificate verification is disabled',
         'Keep certificate verification on; trust a private CA with ca_certs / ca instead of disabling the check');
     if (OPENSEARCH_IMPORT_RE.test(text)) {
+      const http = matchIndex(text, OPENSEARCH_HTTP_RE);
       for (const span of spansOf(OPENSEARCH_CALL_RE)) {
-        const m = OPENSEARCH_HTTP_RE.exec(span.text);
-        const line = m && span.line + (span.text.slice(0, m.index).match(/\n/g)?.length ?? 0);
-        if (m && !tlsLines.has(line)) {
+        const at = http(span.start, span.end);
+        const line = at !== -1 && lineAt(at);
+        if (line && !tlsLines.has(line)) {
           tlsLines.add(line);
           add('TLS_VERIFY_OFF', 'HIGH', line, 'OpenSearch client connects over plaintext http to a remote host',
             'Use https and keep certificate verification on; trust a private CA with ca_certs / ca');
@@ -143,7 +213,10 @@ export function scanLlmText(text, filePath) {
   return out;
 }
 
-const PROMPT_IDENT_RE = /\b[A-Za-z_]*(?:system|prompt|instruction)[A-Za-z_]*(?:\s*:\s*[\w\[\].|]+)?\s*[=:]\s*(?:f?r?['"`]{1,3})/gi;
+// Any assignment of a string literal; the name is checked after. Matching the keyword inside the name
+// (`[A-Za-z_]*prompt[A-Za-z_]*`) backtracks over every prefix and is quadratic on `promptprompt…`.
+const PROMPT_IDENT_RE = /\b([A-Za-z_]\w*)(?:\s*:\s*[\w\[\].|]+)?\s*[=:]\s*(?:f?r?['"`]{1,3})/g;
+const PROMPT_NAME_RE = /system|prompt|instruction/i;
 const TOKEN_EDGE_RE = /^["'`,;:()[\]{}<>]+|["'`,;:()[\]{}<>]+$/g;
 
 // End index of the string literal whose opening quote run `q` starts at `start`, or -1 if unclosed.
@@ -196,7 +269,7 @@ export function scanPromptText(text, filePath, { literalOnly = false } = {}) {
   const unclosed = new Set(); // a quote style with no close at some offset has none later either
   let upto = 0, line = 1, nl = text.indexOf('\n'); // end of the last literal read; running line count, next newline
   for (const m of text.matchAll(PROMPT_IDENT_RE)) {
-    if (m.index < upto || cm?.comment[m.index]) continue;
+    if (m.index < upto || !PROMPT_NAME_RE.test(m[1]) || cm?.comment[m.index]) continue;
     const q = m[0].match(/['"`]+$/)[0];
     if (q.length === 2) continue; // empty string
     const open = m.index + m[0].length - q.length;

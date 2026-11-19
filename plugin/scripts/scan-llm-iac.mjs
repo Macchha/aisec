@@ -26,10 +26,14 @@ const OPERATION_RE = /\boperationId\\?["']?\s*[:=]\s*\\?["']?(\w+)/g;
 const CONFIRM_RE = /[Rr]equire_?[Cc]onfirmation\\?["']?\s*[:=]\s*\\?["']?ENABLED/;
 const MUTATING_RE = /^(delete|remove|update|send|pay|transfer|create|execute|run|purchase)/i;
 const WINDOW = 10;
+// The window is also clamped to this many characters each side: on a one-line body (an HCL
+// payload string) ten lines is the whole file, once per operation.
+const WINDOW_CHARS = 1000;
 
 function actionNoConfirm(r, file) {
   if (!ACTION_GROUP_RE.test(r.type)) return [];
-  const lines = r.body.split('\n');
+  const starts = [0];
+  for (let k = r.body.indexOf('\n'); k !== -1; k = r.body.indexOf('\n', k + 1)) starts.push(k + 1);
   const schema = r.body.search(SCHEMA_RE);
   const names = [
     ...(schema === -1 ? [] : [...r.body.slice(schema).matchAll(NAME_RE)].map(m => [m[1], schema + m.index])),
@@ -42,7 +46,9 @@ function actionNoConfirm(r, file) {
     if (!MUTATING_RE.test(name) || seen.has(idx)) continue;
     seen.add(idx);
     const at = lineAt(idx) - 1;
-    if (CONFIRM_RE.test(lines.slice(Math.max(0, at - WINDOW), at + WINDOW + 1).join('\n'))) continue;
+    const from = Math.max(starts[Math.max(0, at - WINDOW)], idx - WINDOW_CHARS);
+    const to = Math.min(starts[at + WINDOW + 1] ?? r.body.length, idx + WINDOW_CHARS);
+    if (CONFIRM_RE.test(r.body.slice(from, to))) continue;
     out.push(finding({
       id: 'ACTION_NO_CONFIRM', severity: 'MED', confidence: confidenceOf(r), file,
       line: r.format === 'json' ? r.line : r.line + at,
