@@ -52,3 +52,15 @@ export function computeCoverage(ranRules, findings) {
     };
   });
 }
+
+// Markdown table for the README and references/owasp-llm.md; a test pins both to this output.
+// `modelOnly` (MODEL_ONLY_RULES) is a parameter, not an import: scan-all.mjs imports this
+// module, so importing it back would be circular.
+export function renderOwaspTable(modelOnly = new Set()) {
+  const rules = r => r.rules.length ? r.rules.map(id => modelOnly.has(id) ? `${id} (model)` : id).join(', ') : '—';
+  return [
+    '| OWASP | Name | Designed status | Rules |',
+    '|---|---|---|---|',
+    ...OWASP_LLM.map(r => `| ${r.id} | ${r.name} | ${r.status} | ${rules(r)} |`),
+  ].join('\n') + '\n';
+}

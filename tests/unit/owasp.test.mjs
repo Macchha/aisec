@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
-import { OWASP_LLM, computeCoverage } from '../../plugin/scripts/lib/owasp.mjs';
+import { OWASP_LLM, computeCoverage, renderOwaspTable } from '../../plugin/scripts/lib/owasp.mjs';
 import { MODEL_ONLY_RULES } from '../../plugin/scripts/scan-all.mjs';
 
 const DIR = 'plugin/skills/scanning-mcp-servers/references';
@@ -53,5 +53,43 @@ describe('computeCoverage', () => {
       status: 'partial',
       why: 'only 4 of 5 rules ran in this invocation; not run: VULN_KNOWN',
     });
+  });
+});
+
+const MODEL = new Set(MODEL_ONLY_RULES);
+const between = (text, name) => {
+  const open = `<!-- generated:${name} -->\n`, close = `<!-- /generated:${name} -->`;
+  const i = text.indexOf(open), j = text.indexOf(close);
+  expect(i).toBeGreaterThan(-1);
+  return text.slice(i + open.length, j);
+};
+
+describe('renderOwaspTable', () => {
+  const t = renderOwaspTable(MODEL);
+  const rows = t.trimEnd().split('\n');
+
+  it('has a header, a separator and ten rows, ends with a newline, no trailing spaces', () => {
+    expect(rows[0]).toBe('| OWASP | Name | Designed status | Rules |');
+    expect(rows).toHaveLength(12);
+    expect(t.endsWith('\n')).toBe(true);
+    expect(rows.every(r => r === r.trimEnd())).toBe(true);
+  });
+  it('marks model-judgment rules and renders an empty list as an em dash', () => {
+    expect(rows.find(r => r.startsWith('| LLM05'))).toContain('APP010 (model), APP011 (model)');
+    expect(rows.find(r => r.startsWith('| LLM03'))).not.toContain('(model)');
+    expect(rows.find(r => r.startsWith('| LLM01'))).toMatch(/\| — \|$/);
+  });
+  it('marks nothing when no model set is given', () => expect(renderOwaspTable()).not.toContain('(model)'));
+});
+
+describe('generated OWASP table in docs', () => {
+  it.each(['README.md', 'plugin/skills/scanning-mcp-servers/references/owasp-llm.md'])(
+    '%s holds exactly renderOwaspTable()', f =>
+      expect(between(readFileSync(f, 'utf8'), 'owasp-llm')).toBe(renderOwaspTable(MODEL)));
+
+  it('owasp-llm.md tells the reader what to do instead', () => {
+    const d = readFileSync('plugin/skills/scanning-mcp-servers/references/owasp-llm.md', 'utf8');
+    expect(d).toMatch(/promptfoo/);
+    expect(d).toMatch(/Guardrails/);
   });
 });

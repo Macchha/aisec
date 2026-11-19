@@ -15,6 +15,7 @@ const pkg = JSON.parse(readFileSync(join(HERE, '..', 'package.json'), 'utf8'));
 const USAGE = `aisec ${pkg.version} — security scanning for MCP servers and agent applications
 
   aisec scan [path] [options]     scan a project (default path: .)
+                                  reports OWASP LLM Top 10 coverage on every run
   aisec inventory [options]       every agent + MCP server on this machine,
                                   what is running, and config findings
   aisec version

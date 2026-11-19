@@ -132,6 +132,27 @@ Exit `0` gate passed, `1` gate failed, `2` aisec itself failed — in every
 format, so `--format sarif` stays usable in CI. All the gate flags from the
 [CI gating](#ci-gating) section apply.
 
+## OWASP LLM Top 10
+
+The table below maps the OWASP LLM Top 10 to the rules that cover each row, and states plainly which rows aisec does not assess. It prints on every `aisec scan`, so a row nothing checked reads `not-assessed`, never clean. What to do for those rows instead is in [`references/owasp-llm.md`](plugin/skills/scanning-mcp-servers/references/owasp-llm.md).
+
+The CLI reports a lower status when rules did not run: model-judgment rules (APP0NN, MCP0NN) run only under `/aisec-review`, so a row designed `checked` can print `partial` or `not-assessed` from `aisec scan`.
+
+<!-- generated:owasp-llm -->
+| OWASP | Name | Designed status | Rules |
+|---|---|---|---|
+| LLM01 | Prompt Injection | not-assessed | — |
+| LLM02 | Sensitive Information Disclosure | partial | SECRET_INLINE, PROMPT_SECRET, APP015 (model) |
+| LLM03 | Supply Chain | checked | VULN_KNOWN, TYPOSQUAT, VERSION_UNPINNED, HF_REVISION_UNPINNED, REMOTE_CODE_TRUSTED |
+| LLM04 | Data and Model Poisoning | not-assessed | — |
+| LLM05 | Improper Output Handling | checked | APP010 (model), APP011 (model), APP012 (model), APP013 (model), APP014 (model) |
+| LLM06 | Excessive Agency | partial | EXEC_SERVER, IAM_WILDCARD, ACTION_NO_CONFIRM |
+| LLM07 | System Prompt Leakage | partial | PROMPT_SECRET, APP017 (model) |
+| LLM08 | Vector and Embedding Weaknesses | checked | TLS_VERIFY_OFF, OPENSEARCH_PUBLIC, OPENSEARCH_NO_FGAC, OPENSEARCH_NO_ENCRYPTION, APP016 (model) |
+| LLM09 | Misinformation | not-assessed | — |
+| LLM10 | Unbounded Consumption | partial | NO_MAX_TOKENS, NO_GUARDRAIL, APP018 (model) |
+<!-- /generated:owasp-llm -->
+
 ## How findings are produced
 
 Two layers, and the report always says which produced a finding.
@@ -322,6 +343,7 @@ on the full ~260k-record dump.
   at CRITICAL internally, but the report scale has no CRITICAL level, so they
   render as HIGH alongside ordinary advisories. The `MAL-` id in the message is
   the only signal.
+- LLM app rules are regex- and slice-based: Terraform and CloudFormation YAML are read at MED confidence, and CDK source is not parsed (scan `cdk.out/`).
 - Rules are pattern- and judgment-based, not a proof. A server can be written to
   evade them, and the model layer is nondeterministic — two scans of the same
   target can differ. The `rule`-sourced findings are the reproducible half.
