@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { emptyReport, finding } from './lib/findings.mjs';
-import { splitResources, wildcardPolicy, lineIndex, hclEnd, COMMENT_LINE_RE } from './lib/iac.mjs';
+import { splitResources, wildcardPolicy, lineIndex, hclEnd, statementSpans, COMMENT_LINE_RE } from './lib/iac.mjs';
 
 /** Rule ids this scanner owns. */
 export const IAC_RULES = ['IAM_WILDCARD', 'ACTION_NO_CONFIRM', 'OPENSEARCH_PUBLIC', 'OPENSEARCH_NO_FGAC', 'OPENSEARCH_NO_ENCRYPTION'];
@@ -166,7 +166,6 @@ const VPC_RE = /\b(?:VPCOptions|vpc_options)\b/;
 const PRINCIPAL_RE = /\bPrincipal\\?["']?\s*[:=][\s{\[-]*(?:\\?["']?AWS\\?["']?\s*[:=][\s\[-]*)?\\?["']\*/;
 const CONDITION_RE = /\b[Cc]ondition\b/;
 const EFFECT_ALLOW_RE = /\bEffect\\?["']?\s*[:=]\s*\\?["']?Allow\b/;
-const STATEMENT_KEY_RE = /\bStatement\\?["']?[ \t]*[:=]/g;
 const NETWORK_TYPE_RE = /\b[Tt]ype["']?\s*[:=]\s*["']?network\b/;
 const PUBLIC_NETWORK_RE = /\bAllowFromPublic\\?["']?\s*[:=]\s*true\b/;
 const NOT_LITERAL = '(?:!|var\\.|local\\.|data\\.|module\\.|each\\.|count\\.|self\\.|file\\(|templatefile\\(|\\$\\{|Fn::|\\{\\s*"?(?:Fn::|Ref"?\\s*:))';
@@ -181,55 +180,6 @@ function stripComments(text) {
     }
     return l;
   }).join('\n');
-}
-
-// Statement extents [start, end) in policy text. A `Statement:` followed by a newline is a YAML block (one
-// `- ` item each); one followed by `[`/`{` is a flow/JSON/HCL list whose `{...}` elements are cut with hclEnd.
-// Each key resumes after what it consumed, so the walk is linear. Throws on HCL nesting too deep.
-function statementSpans(text) {
-  const spans = [];
-  STATEMENT_KEY_RE.lastIndex = 0;
-  for (let m; (m = STATEMENT_KEY_RE.exec(text));) {
-    let p = STATEMENT_KEY_RE.lastIndex;
-    while (text[p] === ' ' || text[p] === '\t') p++;
-    const c = text[p];
-    if (c === '{') {
-      const e = hclEnd(text, p);
-      if (e === -1) break;
-      spans.push([p, e + 1]); STATEMENT_KEY_RE.lastIndex = e + 1;
-    } else if (c === '[') {
-      let q = p + 1;
-      while (q < text.length && text[q] !== ']') {
-        if (text[q] !== '{') { q++; continue; }
-        const e = hclEnd(text, q);
-        if (e === -1) { q = text.length; break; }
-        spans.push([q, e + 1]); q = e + 1;
-      }
-      STATEMENT_KEY_RE.lastIndex = q;
-    } else if (c === '\n' || c === '\r') {
-      let ls = text.indexOf('\n', p) + 1, base = -1, start = -1, mapping = null;
-      const push = end => { if (start !== -1) spans.push([start, end]); start = -1; };
-      for (; ls > 0 && ls < text.length;) {
-        let nl = text.indexOf('\n', ls);
-        if (nl === -1) nl = text.length;
-        let i = ls;
-        while (i < nl && (text[i] === ' ' || text[i] === '\t' || text[i] === '\r')) i++;
-        if (i < nl) {
-          if (base === -1) base = i - ls;
-          const ind = i - ls;
-          if (ind < base) break;
-          if (mapping === null) mapping = text[i] !== '-'; // one statement written as a mapping, not a list
-          if (mapping) { if (start === -1) start = ls; }
-          else if (ind === base && text[i] === '-') { push(ls); start = ls; }
-          else if (ind === base) break;
-        }
-        ls = nl + 1;
-      }
-      push(Math.min(ls > 0 ? ls : text.length, text.length));
-      STATEMENT_KEY_RE.lastIndex = Math.max(STATEMENT_KEY_RE.lastIndex, Math.min(ls, text.length));
-    }
-  }
-  return spans;
 }
 
 const isWildcardPrincipal = p => p === '*' || [].concat(p?.AWS ?? []).includes('*');

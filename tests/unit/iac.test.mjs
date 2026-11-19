@@ -172,6 +172,24 @@ describe('wildcardPolicy', () => {
   it('ignores wildcard text in a non-IAM resource', () => {
     expect(wildcardPolicy(res('yaml', 'AWS::S3::Bucket', 'Action: "*"\nResource: "*"'))).toBeNull();
   });
+
+  // "both" means one statement grants both, as in the JSON branch; two half-wildcards are not HIGH.
+  it('YAML/HCL: Action * and Resource * in different statements is not "both"', () => {
+    const y = 'PolicyDocument:\n  Statement:\n    - Effect: Allow\n      Action: "*"\n      Resource: arn:aws:s3:::b\n'
+      + '    - Effect: Allow\n      Action: s3:GetObject\n      Resource: "*"\n';
+    expect(hit('yaml', 'AWS::IAM::Role', y)).toEqual({ action: true, resource: false, line: 13 });
+    const both = y + '    - Effect: Allow\n      Action: "*"\n      Resource: "*"\n';
+    expect(hit('yaml', 'AWS::IAM::Role', both)).toEqual({ action: true, resource: true, line: 19 });
+    const tf = 'statement {\n  actions = ["*"]\n  resources = ["arn:x"]\n}\nstatement {\n  actions = ["s3:GetObject"]\n  resources = ["*"]\n}';
+    expect(hit('hcl', 'data.aws_iam_policy_document', tf)).toMatchObject({ action: true, resource: false });
+    const json = 'policy = jsonencode({ Statement = [{ Effect = "Allow", Action = "*", Resource = "arn:x" }, { Effect = "Allow", Action = "s3:Get", Resource = "*" }] })';
+    expect(hit('hcl', 'aws_iam_policy', json)).toMatchObject({ action: true, resource: false });
+  });
+
+  it('YAML/HCL: a Deny statement is skipped, an Allow beside it still counts', () => {
+    const y = 'Statement:\n  - Effect: Deny\n    Action: "*"\n    Resource: "*"\n  - Effect: Allow\n    Action: s3:*\n    Resource: arn:x\n';
+    expect(hit('yaml', 'AWS::IAM::Policy', y)).toEqual({ action: true, resource: false, line: 15 });
+  });
 });
 
 // Every regex here reads untrusted repos: hostile shapes must stay linear.

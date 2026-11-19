@@ -239,6 +239,16 @@ describe('model-call rules, fix round 1', () => {
     expect(run(BR + 'self.converse(msg)\n').map(f => f.id)).toContain('NO_MAX_TOKENS');
   });
 
+  it('a JS/TS class method definition is not a call; a call inside it still is', () => {
+    const JS = "import OpenAI from 'openai';\nclass A {\n";
+    expect(run(JS + '  async converse(msg) {\n    return 1;\n  }\n}\n', 'a.ts')).toEqual([]);
+    expect(run(JS + '  converse(msg: Msg): Promise<Reply> {\n    return 1;\n  }\n}\n', 'a.ts')).toEqual([]);
+    const call = run(JS + '  async converse(msg) {\n    return this.client.converse({ modelId: m });\n  }\n}\n', 'a.ts');
+    expect(call.filter(f => f.id === 'NO_MAX_TOKENS').map(f => f.line)).toEqual([4]);
+    const ternary = run("import OpenAI from 'openai';\nconst r = ok ? c.converse(req) : {};\nif (x) c.converse(req); else {}\n", 'a.ts');
+    expect(ternary.filter(f => f.id === 'NO_MAX_TOKENS').map(f => f.line)).toEqual([2, 3]);
+  });
+
   it('trust_remote_code in a comment inside the call does not fire', () => {
     const t = "from transformers import AutoModel\nAutoModel.from_pretrained('o/m', revision='abc1234',\n    # trust_remote_code=True\n)\n";
     expect(run(t).map(f => f.id)).not.toContain('REMOTE_CODE_TRUSTED');

@@ -190,6 +190,57 @@ export function splitResources(text, filePath) {
   }
 }
 
+const STATEMENT_KEY_RE = /\bStatement\\?["']?[ \t]*[:=]/g;
+
+// Statement extents [start, end) in policy text. A `Statement:` followed by a newline is a YAML block (one
+// `- ` item each); one followed by `[`/`{` is a flow/JSON/HCL list whose `{...}` elements are cut with hclEnd.
+// Each key resumes after what it consumed, so the walk is linear. Throws on HCL nesting too deep.
+export function statementSpans(text) {
+  const spans = [];
+  STATEMENT_KEY_RE.lastIndex = 0;
+  for (let m; (m = STATEMENT_KEY_RE.exec(text));) {
+    let p = STATEMENT_KEY_RE.lastIndex;
+    while (text[p] === ' ' || text[p] === '\t') p++;
+    const c = text[p];
+    if (c === '{') {
+      const e = hclEnd(text, p);
+      if (e === -1) break;
+      spans.push([p, e + 1]); STATEMENT_KEY_RE.lastIndex = e + 1;
+    } else if (c === '[') {
+      let q = p + 1;
+      while (q < text.length && text[q] !== ']') {
+        if (text[q] !== '{') { q++; continue; }
+        const e = hclEnd(text, q);
+        if (e === -1) { q = text.length; break; }
+        spans.push([q, e + 1]); q = e + 1;
+      }
+      STATEMENT_KEY_RE.lastIndex = q;
+    } else if (c === '\n' || c === '\r') {
+      let ls = text.indexOf('\n', p) + 1, base = -1, start = -1, mapping = null;
+      const push = end => { if (start !== -1) spans.push([start, end]); start = -1; };
+      for (; ls > 0 && ls < text.length;) {
+        let nl = text.indexOf('\n', ls);
+        if (nl === -1) nl = text.length;
+        let i = ls;
+        while (i < nl && (text[i] === ' ' || text[i] === '\t' || text[i] === '\r')) i++;
+        if (i < nl) {
+          if (base === -1) base = i - ls;
+          const ind = i - ls;
+          if (ind < base) break;
+          if (mapping === null) mapping = text[i] !== '-'; // one statement written as a mapping, not a list
+          if (mapping) { if (start === -1) start = ls; }
+          else if (ind === base && text[i] === '-') { push(ls); start = ls; }
+          else if (ind === base) break;
+        }
+        ls = nl + 1;
+      }
+      push(Math.min(ls > 0 ? ls : text.length, text.length));
+      STATEMENT_KEY_RE.lastIndex = Math.max(STATEMENT_KEY_RE.lastIndex, Math.min(ls, text.length));
+    }
+  }
+  return spans;
+}
+
 const IAM_TYPE_RE = /IAM::|Serverless::Function$|^aws_iam_|^data\.aws_iam_policy_document$/;
 // iam:* and sts:* extend the spec's service list: they are the privilege-escalation wildcards.
 const WILD_SERVICE_RE = /^(?:bedrock|lambda|s3|dynamodb|iam|sts):\*$/;
@@ -203,6 +254,7 @@ const isWildResource = t => t === '*';
 export const COMMENT_LINE_RE = /^[ \t]*(?:#|\/\/).*$/gm;
 const DENY_RE = /\beffect["']?\s*[:=]\s*["']?Deny/gi;
 const STATEMENT_RE = /\bstatement\s*\{/g;
+const DENY_ONE_RE = new RegExp(DENY_RE.source, 'i');
 const ALLOW_RE = /\bAllow\b/i;
 const MAX_DEPTH = 50;
 
@@ -267,6 +319,23 @@ function statements(v, out = [], depth = 0) {
   return out;
 }
 
+// Statement extents in YAML/HCL policy text: `Statement:` values, else HCL `statement {` blocks. Empty when
+// none can be cut (serverless `statements:`, a policy too deeply nested), and the caller reads the whole body.
+function policyStatements(body, format) {
+  let spans;
+  try { spans = statementSpans(body); } catch { return []; }
+  if (spans.length || format !== 'hcl') return spans;
+  STATEMENT_RE.lastIndex = 0;
+  for (let m; (m = STATEMENT_RE.exec(body));) {
+    let e;
+    try { e = hclEnd(body, m.index + m[0].length - 1); } catch { return []; }
+    if (e === -1) return [];
+    spans.push([m.index, e + 1]);
+    STATEMENT_RE.lastIndex = e + 1;
+  }
+  return spans;
+}
+
 /** `{ action, resource, line }` when the resource grants a wildcard, else null. */
 export function wildcardPolicy(resource) {
   if (!IAM_TYPE_RE.test(resource.type)) return null;
@@ -282,14 +351,32 @@ export function wildcardPolicy(resource) {
     }
   } else {
     body = body.replace(COMMENT_LINE_RE, m => ' '.repeat(m.length));
-    const a = firstWildcard(body, ACTION_KEY_RE, isWildAction), r = firstWildcard(body, RESOURCE_KEY_RE, isWildResource);
-    // HCL statements default to Allow, so a Deny only cancels when every statement block is one.
-    const blocks = format === 'hcl' ? count(STATEMENT_RE, body) : 0;
-    const denies = count(DENY_RE, body);
-    const denyOnly = blocks > 0 ? denies >= blocks : denies > 0 && !ALLOW_RE.test(body);
-    if ((a !== -1 || r !== -1) && !denyOnly) {
-      const first = Math.min(...[a, r].filter(i => i !== -1));
-      hit = { action: a !== -1, resource: r !== -1, line: line + lineOffset(body, first) };
+    const spans = policyStatements(body, format);
+    if (spans.length) {
+      // Per statement, so "both" means one statement grants both, as in the JSON branch.
+      let at = -1;
+      for (const [s, e] of spans) {
+        const st = body.slice(s, e);
+        if (DENY_ONE_RE.test(st)) continue;
+        const a = firstWildcard(st, ACTION_KEY_RE, isWildAction), r = firstWildcard(st, RESOURCE_KEY_RE, isWildResource);
+        if (a === -1 && r === -1) continue;
+        if (!hit || (a !== -1 && r !== -1)) {
+          hit = { action: a !== -1, resource: r !== -1 };
+          at = s + Math.min(...[a, r].filter(i => i !== -1));
+        }
+        if (hit.action && hit.resource) break;
+      }
+      if (hit) hit.line = line + lineOffset(body, at);
+    } else {
+      const a = firstWildcard(body, ACTION_KEY_RE, isWildAction), r = firstWildcard(body, RESOURCE_KEY_RE, isWildResource);
+      // HCL statements default to Allow, so a Deny only cancels when every statement block is one.
+      const blocks = format === 'hcl' ? count(STATEMENT_RE, body) : 0;
+      const denies = count(DENY_RE, body);
+      const denyOnly = blocks > 0 ? denies >= blocks : denies > 0 && !ALLOW_RE.test(body);
+      if ((a !== -1 || r !== -1) && !denyOnly) {
+        const first = Math.min(...[a, r].filter(i => i !== -1));
+        hit = { action: a !== -1, resource: r !== -1, line: line + lineOffset(body, first) };
+      }
     }
   }
   if (!hit && MANAGED_RE.test(body)) {

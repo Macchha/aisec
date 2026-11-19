@@ -51,6 +51,10 @@ const OPENSEARCH_CALL_RE = /\b(?:OpenSearch|AsyncOpenSearch|Client)\b/;
 const IDENT_ARG_RE = /(?:[=:]|\*\*|\.\.\.|\()\s*([A-Za-z_$][\w$]*)\s*(?=[,)\n\r}]|$)/g;
 const NOT_A_NAME = new Set(['True', 'False', 'None', 'true', 'false', 'null', 'undefined']);
 const DEFINITION_RE = /\b(?:def|function)\s+/;
+// After a JS/TS span's `)`: a body brace, optionally after a return type, makes it a class method definition
+// (`async converse(msg) {`, `converse(msg: T): R {`). Read from a bounded slice, so it stays linear.
+// The type must start with a name-ish character and stop at `;`/`(`/`)`, so `c ? x.converse(a) : {}` stays a call.
+const METHOD_BODY_RE = /^\s*(?::\s*[^\s{=;()][^{=;()]*)?\{/;
 // `name =` / `name:` on a line. The lookbehind starts a match only at the head of an identifier run,
 // so `a$a$a$…` is one attempt, not one per `$`.
 const DEF_NAME_RE = /(?<![\w$])([A-Za-z_$][\w$]*)\s*(?:=(?!=)|:)/g;
@@ -151,6 +155,7 @@ export function scanLlmText(text, filePath) {
     let resolve = null; // built on first use: most files never need it
     return span => {
       if (!span.complete || present(span.start, span.end) !== -1 || isDefLine(span.line)) return null;
+      if (lang === 'js' && METHOD_BODY_RE.test(text.slice(span.end, span.end + 256))) return null;
       resolve ??= resolver(lines, defs, args, re);
       const resolved = resolve(span);
       if (resolved === true) return null;
