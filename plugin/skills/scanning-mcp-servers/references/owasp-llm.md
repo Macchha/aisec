@@ -34,7 +34,7 @@ The CLI reports a lower status when rules did not run: model-judgment rules (APP
 
 ### LLM09 Misinformation
 
-- Keep a golden Q&A set and run Bedrock RAG evaluation (faithfulness, citation correctness) in CI.
+- Keep a golden Q&A set and run Bedrock RAG evaluation in CI (correctness, completeness, faithfulness, citation precision, citation coverage).
 - Turn on the Guardrails contextual grounding check.
 
 ## Partially covered rows

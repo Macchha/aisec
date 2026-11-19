@@ -83,7 +83,7 @@ Resources:
 
 **Detection**: Per resource of an IAM kind (`AWS::IAM::*`, `AWS::Serverless::Function`, `aws_iam_*`, `data.aws_iam_policy_document`). JSON statements are walked; YAML and HCL are matched for `Action`/`actions` and `Resource`/`resources` keys whose value is `*` or a listed service wildcard, in scalar, `[...]` or `- ` list form. Comment lines are ignored, and a body that only denies is skipped. `Action: !Ref X`, `!Sub` and `Fn::` values are intrinsics and never match.
 
-**False positives**: In YAML and HCL, Action and Resource are read from the whole resource, so a wildcard Action in one statement and a wildcard Resource in another still report "both" (HIGH) where JSON, read per statement, would report one. A wildcard in a `Deny` statement mixed with `Allow` statements reads as a wildcard. These are limits of slicing without parsing.
+**False positives**: In YAML and HCL, statements are cut from text (`Statement:` values and HCL `statement {}` blocks) and judged one at a time, as JSON is, so "both" (HIGH) means one statement grants both and a `Deny` statement is skipped. Where no statement can be cut (serverless `iam.role.statements`, a policy nested too deeply to slice), Action and Resource are read from the whole resource: a wildcard Action in one statement and a wildcard Resource in another then still report "both", and a wildcard in a `Deny` statement mixed with `Allow` statements reads as a wildcard. These are limits of slicing without parsing.
 
 ## ACTION_NO_CONFIRM — Mutating agent action without confirmation
 
@@ -241,6 +241,8 @@ resource "aws_opensearch_domain" "vectors" {
 **Detection**: The `Enabled`/`enabled` key is looked up inside the option's own block (indent-bounded in YAML, brace-bounded in HCL). A value that is an intrinsic (`!If`, `Fn::If`, `var.x`) fires at MED with `(value is an intrinsic; could not evaluate)`: it is never read as present and never as absent at HIGH.
 
 **False positives**: A domain whose option is set through a module variable or a `Fn::` expression that resolves to true fires at MED. A domain fronted by another access layer may accept the risk.
+
+**False negatives**: Provisioned domains only. The spec's serverless half (a collection with no data-access policy at all, `AWS::OpenSearchServerless::AccessPolicy` / `aws_opensearchserverless_access_policy`) is **not implemented**: a serverless collection with no data-access policy produces no finding. Review serverless collections by hand.
 
 ## OPENSEARCH_NO_ENCRYPTION — Encryption option missing
 

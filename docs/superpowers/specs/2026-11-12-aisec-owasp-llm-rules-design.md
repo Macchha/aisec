@@ -206,7 +206,7 @@ New family `APP010`–`APP018`, added to `MODEL_ONLY_RULES`, documented in the s
 - Mapping integrity, both directions (section 1).
 - Doc/table byte equality (section 1).
 - `redact()`/`mask()` on every `PROMPT_SECRET` message; a test greps all messages produced by the fixtures for the raw secret.
-- SARIF: every rule descriptor from an LLM fixture run carries exactly one `owasp-llm/` tag.
+- SARIF: every rule descriptor from an LLM fixture run carries at least one `owasp-llm/` tag (`PROMPT_SECRET` maps to both LLM02 and LLM07).
 
 ## 8. Docs and surfaces
 

@@ -106,6 +106,19 @@ describe('SKILL.md', () => {
     expect(body).toContain('TRIFECTA');
     expect(body).toContain('sk-a…(39 chars)');
   });
+  // The CLI prints an OWASP coverage table; a review must too, computed from what it actually applied.
+  it('ends the report with OWASP LLM Top 10 coverage computed from the rules actually applied', () => {
+    const body = text();
+    const step = body.slice(body.indexOf('## Step 5: OWASP LLM Top 10 coverage'));
+    expect(step.length).toBeLessThan(body.length);
+    expect(step).toContain('references/owasp-llm.md');
+    expect(step).toMatch(/`ran`/);
+    expect(step).toMatch(/none[^\n]*not-assessed/);
+    expect(step).toMatch(/some[^\n]*partial/);
+    expect(step).toMatch(/all[^\n]*designed status/);
+    expect(step).toMatch(/why[^.]*every row that is not `checked`/);
+    expect(readFileSync('plugin/commands/aisec-review.md', 'utf8')).toMatch(/OWASP LLM Top 10 coverage/);
+  });
 });
 
 describe('references/rules-primitives.md', () => {

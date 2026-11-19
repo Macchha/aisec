@@ -133,7 +133,8 @@ finding. `pipeline(...)` counts only when its first argument is a string literal
 ## REMOTE_CODE_TRUSTED — trust_remote_code enabled
 
 **What it is** (HIGH): `trust_remote_code=True` (or `trust_remote_code: true`)
-in a `from_pretrained` or `pipeline` call.
+anywhere in a model-call file's code: in a `from_pretrained` or `pipeline` call,
+or in a kwargs dict or options object built for one.
 
 **Why it matters**: The flag makes the library import and execute Python from the
 model repository. Loading a model becomes running someone else's code with your
@@ -161,8 +162,10 @@ of the flag; the finding stays, since the decision belongs in the report. A
 
 ## TLS_VERIFY_OFF — Certificate verification disabled
 
-**What it is** (HIGH): A call that sets `verify_certs=False`, `verify=False`,
-`rejectUnauthorized: false`, or `ssl: { rejectUnauthorized: false }`. For OpenSearch
+**What it is** (HIGH): `verify_certs=False`, `verify=False`,
+`rejectUnauthorized: false` or `ssl: { rejectUnauthorized: false }` anywhere in a
+model-call file's code: in a call's arguments, or in a variable, dict or options
+object built for one. For OpenSearch
 clients it also reports a host given as a plaintext `http://` URL.
 
 **Why it matters**: Model gateways, vector stores and search clusters carry

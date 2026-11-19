@@ -63,3 +63,43 @@ describe('reference docs', () => {
     });
   }
 });
+
+// Final-review fixes to the normative text. Each pins one statement the model or a reader relies on.
+describe('final-review doc fixes', () => {
+  const section = (file, id) => read(file).split(/^## /m).find(s => s.startsWith(id));
+
+  it('I4: the containedPath examples refuse a dangling symlink at the leaf, and Detection requires it', () => {
+    for (const [file, id] of [['rules-dataflow.md', 'MCP012'], ['rules-app-sinks.md', 'APP012']]) {
+      const s = section(file, id);
+      expect(s, file).toMatch(/import \{ realpathSync, lstatSync \} from 'node:fs'/);
+      const enoent = s.slice(s.indexOf("!== 'ENOENT') throw err;"));
+      expect(enoent, file).toMatch(/^!== 'ENOENT'\) throw err;\n\s+if \(lstatSync\(lexical, \{ throwIfNoEntry: false \}\)\) throw new Error\('dangling symlink'\);/);
+      expect(s.slice(s.indexOf('**Detection**')), file).toMatch(/dangling symlink[\s\S]*without that `lstat` is a finding/);
+    }
+  });
+
+  it('L1: REMOTE_CODE_TRUSTED and TLS_VERIFY_OFF describe the whole-file detection', () => {
+    for (const id of ['REMOTE_CODE_TRUSTED', 'TLS_VERIFY_OFF']) {
+      const what = section('rules-llm-code.md', id).split('**Why it matters**')[0];
+      expect(what, id).not.toMatch(/\bin a `from_pretrained` or `pipeline` call\.|A call that sets/);
+      expect(what, id).toMatch(/anywhere in a\s+model-call file's code/);
+    }
+  });
+
+  it('L3: names the Bedrock RAG evaluation metrics correctly', () => {
+    const t = read('owasp-llm.md');
+    expect(t).not.toMatch(/citation correctness/);
+    expect(t).toMatch(/citation precision/);
+    expect(t).toMatch(/citation coverage/);
+  });
+
+  it('M2: says the serverless no-data-access-policy half of OPENSEARCH_NO_FGAC is not covered', () => {
+    expect(section('rules-llm-iac.md', 'OPENSEARCH_NO_FGAC')).toMatch(/\*\*False negatives\*\*:[^\n]*data-access policy[^\n]*\*\*not implemented\*\*/);
+  });
+
+  it('M5: the spec asks for at least one owasp-llm/ tag per descriptor, not exactly one', () => {
+    const spec = readFileSync('docs/superpowers/specs/2026-11-12-aisec-owasp-llm-rules-design.md', 'utf8');
+    expect(spec).not.toMatch(/exactly one `owasp-llm\/` tag/);
+    expect(spec).toMatch(/at least one `owasp-llm\/` tag/);
+  });
+});

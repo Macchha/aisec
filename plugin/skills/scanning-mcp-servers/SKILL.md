@@ -139,8 +139,9 @@ you have no network, or whenever the user asks for a no-egress scan; the
 skipped vulnerability and metadata checks are then recorded in `skipped[]`
 rather than silently omitted. Say in the report which mode you ran.
 
-Each prints `{"findings":[],"scanned":[],"skipped":[]}`. Exit code 2 means the
-scan failed — record it as skipped, never as clean. Collect every `skipped`
+Each prints `{"findings":[],"scanned":[],"skipped":[]}`; `scan-llm.mjs` and
+`scan-lockfile.mjs` add `ran`, the rule ids that actually ran (Step 5 needs it).
+Exit code 2 means the scan failed — record it as skipped, never as clean. Collect every `skipped`
 entry; they go in the report verbatim.
 
 Run only the scripts whose inputs exist. Note the ones you skipped and why.
@@ -332,6 +333,41 @@ section because the severity is unfamiliar.
 
 Rules that ran and found nothing are a clean result. Checks that could not run
 belong under Skipped. Never present the second as the first.
+
+## Step 5: OWASP LLM Top 10 coverage
+
+End every report with the coverage table `aisec scan` prints, computed for this
+review. Take the ten rows and each row's rules from the generated table in
+`references/owasp-llm.md`. A rule counts as **applied** only when it really ran here:
+
+- Script rules: the ids in `ran` from `scan-llm.mjs` and `scan-lockfile.mjs`;
+  `scan-config.mjs` rules (`SECRET_INLINE`, `TYPOSQUAT`, `VERSION_UNPINNED`,
+  `EXEC_SERVER`) when it scanned at least one config. A script you did not run, or
+  that exited 2, applied nothing.
+- Model rules (`APP0NN`, `MCP0NN`): only those you actually applied to source in
+  Step 3. A rule whose inputs were absent (no handler code, no model-output sink)
+  was not applied; say so rather than counting it.
+
+Per row, by how many of its rules were applied — the same semantics as the CLI:
+
+- none → `not-assessed` (a row designed `not-assessed` keeps that status)
+- some → `partial`, naming the rules that were not applied
+- all → the row's designed status
+
+```
+OWASP LLM Top 10 coverage
+  LLM01  Prompt Injection                   not-assessed  (0)
+      behavioural; needs runtime red-team — see owasp-llm.md "Do this instead"
+  LLM02  Sensitive Information Disclosure   partial       (1)
+      not applied: APP015 — no model-output path reached a log or response
+  …
+```
+
+Print the why under every row that is not `checked`: for a row with unapplied rules,
+which ones and why they did not run; for a row designed `not-assessed` or
+`partial`, its reason from `references/owasp-llm.md` ("Do this instead",
+"Partially covered rows"). A row is never `checked` on the strength of rules that
+did not run.
 
 ## What not to do
 

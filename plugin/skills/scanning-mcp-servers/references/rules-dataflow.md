@@ -135,7 +135,7 @@ const full = `${ROOT}/${path}`;          // path = "../../etc/passwd"
 **Safe example**:
 
 ```ts
-import { realpathSync } from 'node:fs';
+import { realpathSync, lstatSync } from 'node:fs';
 import { resolve, relative, isAbsolute, dirname, basename } from 'node:path';
 
 const REAL_ROOT = realpathSync(ROOT);
@@ -148,12 +148,14 @@ function containedPath(candidate: string): string {
   // realpath the full target when it exists, so a symlink at the leaf is
   // followed and judged. Only when it does not exist yet (ENOENT) realpath the
   // parent directory and re-attach the leaf; a missing parent throws, which
-  // fails closed.
+  // fails closed. A dangling symlink also reports ENOENT, and the write would
+  // follow it out of the root: lstat the leaf and refuse anything that exists.
   let real: string;
   try {
     real = realpathSync(lexical);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    if (lstatSync(lexical, { throwIfNoEntry: false })) throw new Error('dangling symlink');
     real = resolve(realpathSync(dirname(lexical)), basename(lexical));
   }
   const rel = relative(REAL_ROOT, real);
@@ -176,7 +178,9 @@ Say so rather than presenting the resolve-and-compare pattern as complete.
 In Node that means `realpathSync`/`fs.promises.realpath` of the **full target
 when it exists** (not only its parent, or a symlink at the leaf escapes) before
 the `relative` comparison; `path.resolve` alone is lexical and does not qualify, which makes it
-the most common near-miss in this rule. Python's `Path.resolve()` *does* resolve
+the most common near-miss in this rule. In the ENOENT fallback the leaf must also be `lstat`ed: a dangling symlink
+makes `realpath` fail with ENOENT, the parent-plus-leaf path then passes, and the
+write follows the link out of the root. A check without that `lstat` is a finding. Python's `Path.resolve()` *does* resolve
 symlinks by default, so `Path.resolve().is_relative_to(root)` is adequate — note
 that the JS and Python idioms are not equivalent even though they read alike.
 String concatenation does not qualify. A blocklist of `..` does not qualify
