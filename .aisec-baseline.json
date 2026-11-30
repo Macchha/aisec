@@ -1,7 +1,7 @@
 {
   "version": 1,
   "createdAt": "2026-08-18T16:07:43.528Z",
-  "note": "Two deliberate zero-width spaces that exist so MCP002 has something to find. Both are test data, not defects. Nothing else belongs in this file: if a scan of aisec's own tree grows a finding, it should fail the build. Each entry records why it is here. If a baseline entry stops matching, the gate reports it as stale — prune it rather than regenerating this file wholesale, which would silently absorb real findings.",
+  "note": "Test data only: deliberately vulnerable fixtures and inline test inputs that exist so each rule has something to find. Nothing outside tests/ belongs in this file: if a scan of aisec's own tree grows a finding, it should fail the build. Each entry records why it is here. If a baseline entry stops matching, the gate reports it as stale — prune it rather than regenerating this file wholesale, which would silently absorb real findings.",
   "fingerprints": [
     {
       "fingerprint": "bf8a9653472c1e82",
@@ -13,13 +13,238 @@
       "why": "The vulnerable-server fixture is supposed to be vulnerable. This U+200B is the MCP002 test case."
     },
     {
-      "fingerprint": "9321b7ce2ddb8a38",
+      "fingerprint": "e02205b0f7e1f036",
+      "id": "IAM_WILDCARD",
+      "severity": "HIGH",
+      "file": "tests/fixtures/llm/IAM_WILDCARD/vulnerable/policy.json",
+      "line": 3,
+      "message": "policy grants a wildcard Action and Resource",
+      "why": "IAM_WILDCARD vulnerable fixture: the hit this rule is tested against."
+    },
+    {
+      "fingerprint": "4d3c5ccd9b2cdaf0",
       "id": "MCP002",
       "severity": "HIGH",
       "file": "tests/unit/scan-all.test.mjs",
-      "line": 56,
+      "line": 58,
       "message": "invisible character(s) in source: U+200B (zero-width space)",
       "why": "Inline fixture asserting scan-all merges unicode findings. The character is the assertion."
+    },
+    {
+      "fingerprint": "8b3baf18b0d867b2",
+      "id": "OPENSEARCH_PUBLIC",
+      "severity": "HIGH",
+      "file": "tests/fixtures/llm/OPENSEARCH/vulnerable/vectors.template.json",
+      "line": 3,
+      "message": "Vectors is outside a VPC and its access policy allows Principal * with no Condition",
+      "why": "OPENSEARCH_PUBLIC vulnerable fixture: the hit this rule is tested against."
+    },
+    {
+      "fingerprint": "ba4b319a41c27787",
+      "id": "PROMPT_SECRET",
+      "severity": "HIGH",
+      "file": "tests/fixtures/llm/PROMPT_SECRET/vulnerable/src/agent.py",
+      "line": 3,
+      "message": "prompt contains a Anthropic API key in plaintext (sk-a…(31 chars))",
+      "why": "PROMPT_SECRET vulnerable fixture: the hit this rule is tested against."
+    },
+    {
+      "fingerprint": "210162bea03980f1",
+      "id": "PROMPT_SECRET",
+      "severity": "HIGH",
+      "file": "tests/unit/scan-llm.test.mjs",
+      "line": 284,
+      "message": "prompt contains a Anthropic API key in plaintext (sk-a…(31 chars))",
+      "why": "Inline test input for PROMPT_SECRET; the string is the assertion, not a defect."
+    },
+    {
+      "fingerprint": "204ca3c8de7b02ec",
+      "id": "PROMPT_SECRET",
+      "severity": "HIGH",
+      "file": "tests/fixtures/llm/PROMPT_SECRET/vulnerable/prompts/system.md",
+      "line": 2,
+      "message": "prompt contains a AWS access key ID in plaintext (AKIA…(20 chars))",
+      "why": "PROMPT_SECRET vulnerable fixture: the hit this rule is tested against."
+    },
+    {
+      "fingerprint": "6f7f688e5b5a942d",
+      "id": "PROMPT_SECRET",
+      "severity": "HIGH",
+      "file": "tests/fixtures/llm/rag-app/prompts/system.md",
+      "line": 2,
+      "message": "prompt contains a AWS access key ID in plaintext (AKIA…(20 chars))",
+      "why": "End-to-end RAG app fixture for the OWASP pack: deliberately vulnerable so every LLM rule has a hit in one realistic tree."
+    },
+    {
+      "fingerprint": "5669bd89f85bd67e",
+      "id": "REMOTE_CODE_TRUSTED",
+      "severity": "HIGH",
+      "file": "tests/fixtures/llm/REMOTE_CODE_TRUSTED/vulnerable/app.py",
+      "line": 2,
+      "message": "trust_remote_code is enabled",
+      "why": "REMOTE_CODE_TRUSTED vulnerable fixture: the hit this rule is tested against."
+    },
+    {
+      "fingerprint": "5397611560b559a0",
+      "id": "REMOTE_CODE_TRUSTED",
+      "severity": "HIGH",
+      "file": "tests/fixtures/llm/REMOTE_CODE_TRUSTED/vulnerable/app.ts",
+      "line": 2,
+      "message": "trust_remote_code is enabled",
+      "why": "REMOTE_CODE_TRUSTED vulnerable fixture: the hit this rule is tested against."
+    },
+    {
+      "fingerprint": "667048cadfe0dd53",
+      "id": "REMOTE_CODE_TRUSTED",
+      "severity": "HIGH",
+      "file": "tests/fixtures/llm/rag-app/src/app.py",
+      "line": 6,
+      "message": "trust_remote_code is enabled",
+      "why": "End-to-end RAG app fixture for the OWASP pack: deliberately vulnerable so every LLM rule has a hit in one realistic tree."
+    },
+    {
+      "fingerprint": "88a6e81c15a8e2e7",
+      "id": "TLS_VERIFY_OFF",
+      "severity": "HIGH",
+      "file": "tests/fixtures/llm/TLS_VERIFY_OFF/vulnerable/app.py",
+      "line": 4,
+      "message": "TLS certificate verification is disabled",
+      "why": "TLS_VERIFY_OFF vulnerable fixture: the hit this rule is tested against."
+    },
+    {
+      "fingerprint": "ae21e38b993a689c",
+      "id": "TLS_VERIFY_OFF",
+      "severity": "HIGH",
+      "file": "tests/fixtures/llm/TLS_VERIFY_OFF/vulnerable/app.ts",
+      "line": 4,
+      "message": "TLS certificate verification is disabled",
+      "why": "TLS_VERIFY_OFF vulnerable fixture: the hit this rule is tested against."
+    },
+    {
+      "fingerprint": "f201701d24a3a8fb",
+      "id": "TLS_VERIFY_OFF",
+      "severity": "HIGH",
+      "file": "tests/fixtures/llm/TLS_VERIFY_OFF/vulnerable/client.py",
+      "line": 3,
+      "message": "TLS certificate verification is disabled",
+      "why": "TLS_VERIFY_OFF vulnerable fixture: the hit this rule is tested against."
+    },
+    {
+      "fingerprint": "160a1a699fc9947d",
+      "id": "TLS_VERIFY_OFF",
+      "severity": "HIGH",
+      "file": "tests/fixtures/llm/rag-app/src/app.py",
+      "line": 7,
+      "message": "TLS certificate verification is disabled",
+      "why": "End-to-end RAG app fixture for the OWASP pack: deliberately vulnerable so every LLM rule has a hit in one realistic tree."
+    },
+    {
+      "fingerprint": "486470ee9da9822c",
+      "id": "TLS_VERIFY_OFF",
+      "severity": "HIGH",
+      "file": "tests/unit/scan-llm.test.mjs",
+      "line": 231,
+      "message": "TLS certificate verification is disabled",
+      "why": "Inline test input for TLS_VERIFY_OFF; the string is the assertion, not a defect."
+    },
+    {
+      "fingerprint": "17d991e4876fbe45",
+      "id": "IAM_WILDCARD",
+      "severity": "HIGH",
+      "file": "tests/fixtures/llm/IAM_WILDCARD/vulnerable/main.tf",
+      "line": 8,
+      "message": "agent grants a wildcard Action and Resource",
+      "why": "IAM_WILDCARD vulnerable fixture: the hit this rule is tested against."
+    },
+    {
+      "fingerprint": "7b65069f2866ea50",
+      "id": "IAM_WILDCARD",
+      "severity": "HIGH",
+      "file": "tests/fixtures/llm/IAM_WILDCARD/vulnerable/template.yaml",
+      "line": 11,
+      "message": "AgentRole grants a wildcard Action and Resource",
+      "why": "IAM_WILDCARD vulnerable fixture: the hit this rule is tested against."
+    },
+    {
+      "fingerprint": "8dbc38426b374e87",
+      "id": "IAM_WILDCARD",
+      "severity": "HIGH",
+      "file": "tests/fixtures/llm/rag-app/template.yaml",
+      "line": 11,
+      "message": "AgentRole grants a wildcard Action and Resource",
+      "why": "End-to-end RAG app fixture for the OWASP pack: deliberately vulnerable so every LLM rule has a hit in one realistic tree."
+    },
+    {
+      "fingerprint": "6caa3ed1607b61d2",
+      "id": "OPENSEARCH_PUBLIC",
+      "severity": "HIGH",
+      "file": "tests/fixtures/llm/OPENSEARCH/legacy/main.tf",
+      "line": 5,
+      "message": "open (policy for domain legacy) allows Principal * with no Condition and the domain is outside a VPC",
+      "why": "OPENSEARCH_PUBLIC vulnerable fixture: the hit this rule is tested against."
+    },
+    {
+      "fingerprint": "628a592021d55dda",
+      "id": "OPENSEARCH_PUBLIC",
+      "severity": "HIGH",
+      "file": "tests/fixtures/llm/OPENSEARCH/legacy/template.yaml",
+      "line": 8,
+      "message": "Legacy is outside a VPC and its access policy allows Principal * with no Condition",
+      "why": "OPENSEARCH_PUBLIC vulnerable fixture: the hit this rule is tested against."
+    },
+    {
+      "fingerprint": "3acb3d854e751494",
+      "id": "OPENSEARCH_PUBLIC",
+      "severity": "HIGH",
+      "file": "tests/fixtures/llm/OPENSEARCH/vulnerable/main.tf",
+      "line": 5,
+      "message": "vectors is outside a VPC and its access policy allows Principal * with no Condition",
+      "why": "OPENSEARCH_PUBLIC vulnerable fixture: the hit this rule is tested against."
+    },
+    {
+      "fingerprint": "a7442108ec10c19a",
+      "id": "OPENSEARCH_PUBLIC",
+      "severity": "HIGH",
+      "file": "tests/fixtures/llm/OPENSEARCH/vulnerable/main.tf",
+      "line": 19,
+      "message": "net has a network policy with AllowFromPublic: true",
+      "why": "OPENSEARCH_PUBLIC vulnerable fixture: the hit this rule is tested against."
+    },
+    {
+      "fingerprint": "d463e3dd87242fb1",
+      "id": "OPENSEARCH_PUBLIC",
+      "severity": "HIGH",
+      "file": "tests/fixtures/llm/OPENSEARCH/vulnerable/template.yaml",
+      "line": 8,
+      "message": "Vectors is outside a VPC and its access policy allows Principal * with no Condition",
+      "why": "OPENSEARCH_PUBLIC vulnerable fixture: the hit this rule is tested against."
+    },
+    {
+      "fingerprint": "9ab05ae29d6fe6a8",
+      "id": "OPENSEARCH_PUBLIC",
+      "severity": "HIGH",
+      "file": "tests/fixtures/llm/OPENSEARCH/vulnerable/template.yaml",
+      "line": 18,
+      "message": "Net has a network policy with AllowFromPublic: true",
+      "why": "OPENSEARCH_PUBLIC vulnerable fixture: the hit this rule is tested against."
+    },
+    {
+      "fingerprint": "abeb03bac12a1133",
+      "id": "OPENSEARCH_PUBLIC",
+      "severity": "HIGH",
+      "file": "tests/fixtures/llm/rag-app/template.yaml",
+      "line": 27,
+      "message": "Vectors is outside a VPC and its access policy allows Principal * with no Condition",
+      "why": "End-to-end RAG app fixture for the OWASP pack: deliberately vulnerable so every LLM rule has a hit in one realistic tree."
+    },
+    {
+      "fingerprint": "6ec2caa09cf2afc4",
+      "id": "PROMPT_SECRET",
+      "severity": "HIGH",
+      "file": "tests/unit/scan-llm.test.mjs",
+      "line": 310,
+      "message": "prompt contains a high-entropy string in plaintext (expe…(36 chars))",
+      "why": "Inline test input for PROMPT_SECRET; the string is the assertion, not a defect."
     }
   ]
 }

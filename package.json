@@ -1,6 +1,6 @@
 {
   "name": "@macchha/aisec",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Security scanner for MCP servers and agent applications",
   "type": "module",
   "license": "MIT",
@@ -18,7 +18,7 @@
   "devDependencies": {
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
-    "vitest": "^3.0.0"
+    "vitest": "^4.1.12"
   },
   "bin": {
     "aisec": "bin/aisec.mjs"
