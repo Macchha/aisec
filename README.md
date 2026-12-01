@@ -189,6 +189,17 @@ and it was clean" are different results and the tool keeps them different.
 | MCP004 | MED | Tool metadata computed at runtime — the rug-pull primitive |
 | MCP005 | MED | Tool name colliding with a well-known tool |
 
+### Prompts, resources and annotations — `references/rules-primitives.md`
+
+| ID | Severity | What it catches |
+|----|----------|-----------------|
+| MCP006 | judged | Prompt template carries instructions or interpolates arguments |
+| MCP007 | judged | Resource contents undemarcated, or a URI template parameter reaches a sink |
+| MCP008 | judged | Tool annotations misdescribe the tool's behaviour |
+
+`judged` means the reviewer sets severity from what the sink can do; each rule's
+reference file says when it is HIGH, MED or LOW.
+
 ### Handler dataflow — `references/rules-dataflow.md`
 
 | ID | Severity | What it catches |
@@ -210,6 +221,41 @@ and it was clean" are different results and the tool keeps them different.
 | MCP023 | MED | Wildcard or reflected CORS |
 | MCP024 | MED | Fetched content returned to the model undemarcated |
 | MCP025 | LOW | Raw exceptions or stack traces in tool output |
+
+### LLM application code — `references/rules-llm-code.md` (deterministic)
+
+| ID | Severity | What it catches |
+|----|----------|-----------------|
+| NO_MAX_TOKENS | MED | Model call without an output token cap |
+| NO_GUARDRAIL | WARN | Bedrock call without a guardrail |
+| HF_REVISION_UNPINNED | MED | Hugging Face model loaded without a revision |
+| REMOTE_CODE_TRUSTED | HIGH | `trust_remote_code` enabled |
+| TLS_VERIFY_OFF | HIGH | Certificate verification disabled |
+| PROMPT_SECRET | HIGH | Credential written into a prompt |
+
+### LLM infrastructure — `references/rules-llm-iac.md` (deterministic)
+
+| ID | Severity | What it catches |
+|----|----------|-----------------|
+| IAM_WILDCARD | HIGH / MED | Agent role grants a wildcard (HIGH when both Action and Resource are `*`) |
+| ACTION_NO_CONFIRM | MED | Mutating agent action without confirmation |
+| OPENSEARCH_PUBLIC | HIGH | Vector store reachable from the internet |
+| OPENSEARCH_NO_FGAC | MED | Fine-grained access control off |
+| OPENSEARCH_NO_ENCRYPTION | MED | Encryption option missing |
+
+### LLM application dataflow — `references/rules-app-sinks.md`, `references/rules-app-context.md`
+
+| ID | Severity | What it catches |
+|----|----------|-----------------|
+| APP010 | judged | Model output reaches shell execution |
+| APP011 | judged | Model output reaches eval or a deserializer |
+| APP012 | judged | Model output reaches a filesystem path without containment |
+| APP013 | judged | Model output reaches an outbound URL or webhook |
+| APP014 | judged | Model output reaches SQL or an HTML sink without encoding |
+| APP015 | judged | Secret or PII placed into a prompt or its logs |
+| APP016 | judged | Retrieval filter derived from a request field |
+| APP017 | judged | Authorisation expressed in prompt prose |
+| APP018 | judged | Agent or tool loop with no bound |
 
 ### Agent config — `references/rules-config.md` (deterministic)
 
